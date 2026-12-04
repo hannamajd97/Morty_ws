@@ -56,10 +56,11 @@ class GripperCommandAdapter(Node):
         # lock-step with gripper_3d/config/gripper_control.yaml and the
         # GUI spinboxes - all three must agree or the operator is shown
         # a number the robot is not using.
-        # 2026-12-04 (Majd): open 0.40 s / close 1.20 s are the defaults now,
+        # 2026-12-04 (Majd): open 0.40 s / close 1.30 s are the defaults now
+        # (the close time is the grip force: "make force 1.3 s as default"),
         # here, in gripper_control.yaml and on the GUI spinboxes alike.
         self.declare_parameter("pulse_hold_s_open", 0.40)
-        self.declare_parameter("pulse_hold_s_close", 1.20)
+        self.declare_parameter("pulse_hold_s_close", 1.30)
         self.declare_parameter("pulse_hold_s_open_max", 1.0)
         self.declare_parameter("pulse_hold_s_close_max", 1.5)
         self.declare_parameter("open_pin", 16)

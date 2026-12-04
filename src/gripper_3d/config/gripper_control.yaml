@@ -28,7 +28,7 @@
     # spinboxes. open_pos above still describes the 0.20 s opening (~13
     # deg); the angle of a 0.40 s pulse has not been measured.
     pulse_hold_s_open: 0.40
-    pulse_hold_s_close: 1.20
+    pulse_hold_s_close: 1.30    # "make force 1.3 s as default" (Majd, 2026-12-04)
     pulse_hold_s_open_max: 1.0
     pulse_hold_s_close_max: 1.5
     open_pin: 16

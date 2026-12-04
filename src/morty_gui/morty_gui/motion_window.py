@@ -165,7 +165,7 @@ class MotionWindow(QtWidgets.QMainWindow):
         self.grip_open_spin.setToolTip(GRIP_HELP)
         grip_form.addRow("Open hold (s):", self.grip_open_spin)
         self.grip_close_spin = QtWidgets.QDoubleSpinBox()
-        self.grip_close_spin.setRange(0.1, 1.5); self.grip_close_spin.setSingleStep(0.05); self.grip_close_spin.setValue(1.20)  # Majd 2026-12-04: default 1.20 (was 1.00 since 2026-08-26)
+        self.grip_close_spin.setRange(0.1, 1.5); self.grip_close_spin.setSingleStep(0.05); self.grip_close_spin.setValue(1.30)  # Majd 2026-12-04, later the same evening: "make force 1.3 s as default" (1.20 an hour before, 1.00 since 2026-08-26)
         self.grip_close_spin.setToolTip(GRIP_HELP)
         grip_form.addRow("Close hold (s):", self.grip_close_spin)
         # Same Apply + read-back verification as the collision group above.
@@ -476,7 +476,7 @@ class MotionWindow(QtWidgets.QMainWindow):
         }
 
     def gripper_defaults(self) -> Dict[str, float]:
-        """The hold times this GUI ships with (0.40 / 1.20, Majd
+        """The hold times this GUI ships with (0.40 / 1.30, Majd
         2026-12-04) — captured off the spinboxes at construction.
 
         NOTE these are the GUI's defaults, not gripper_command_adapter's
