@@ -2291,15 +2291,38 @@ class YoloLiveSelectGrasp(Node):
 
             x1, y1, x2, y2 = [float(v) for v in det.get("bbox", [0, 0, 0, 0])]
             cx, cy = 0.5 * (x1 + x2), 0.5 * (y1 + y2)
+            # 2026-12-04 (Majd: "when I click on the Red Bull can it grasps
+            # the real vitamin tube"): the can carried a weak 'vitamin_c'
+            # name, dropped out of the next frame, and the only 'vitamin_c'
+            # left — the real tube 201 to 235 px away — passed the 250 px
+            # gate below (17:50:53, 18:24:54, 18:25:42). Objects on the table
+            # stand about 200 px apart, so a pixel distance cannot tell "the
+            # clicked object, re-detected" from "its neighbour". A CLICK is
+            # made on the live picture from the pose it is consumed in, so
+            # its match must stand where the click was: its centre inside
+            # the clicked box, or the clicked centre inside its box. Spoken
+            # picks keep the distance gates (their box may be older).
+            same_place_only = getattr(self, "_pending_choice_source", "") == "click"
             best_i, best_d, n_label = None, 1e9, 0
             for i, d in enumerate(dets):
                 if label not in _names_of(d):
                     continue
                 n_label += 1
                 bx1, by1, bx2, by2 = [float(v) for v in d.get("bbox", [0, 0, 0, 0])]
-                dist = ((0.5 * (bx1 + bx2) - cx) ** 2 + (0.5 * (by1 + by2) - cy) ** 2) ** 0.5
+                bcx, bcy = 0.5 * (bx1 + bx2), 0.5 * (by1 + by2)
+                if same_place_only and not (
+                        (x1 <= bcx <= x2 and y1 <= bcy <= y2)
+                        or (bx1 <= cx <= bx2 and by1 <= cy <= by2)):
+                    continue
+                dist = ((bcx - cx) ** 2 + (bcy - cy) ** 2) ** 0.5
                 if dist < best_d:
                     best_i, best_d = i, dist
+            if same_place_only and best_i is None and n_label:
+                self.get_logger().warn(
+                    f"[click] REFUSING selection: no '{label}' stands where the click was "
+                    f"({n_label} elsewhere in the picture) — the clicked object is not "
+                    "currently detected. Not grabbing a different object of the same class.")
+                return -1
             # Distance gates (2026-08-25): even a UNIQUE same-label match
             # must be near the requested bbox — the old "unique wins
             # outright" rule grabbed the Vitamin C 400px away when the
