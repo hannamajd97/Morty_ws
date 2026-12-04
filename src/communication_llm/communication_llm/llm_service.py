@@ -312,6 +312,9 @@ INTENT_TOOL = {
                     "here",
                     # 2026-12-04 (Majd): the bowl, a third drop place
                     "bowl",
+                    # 2026-12-04: the trash, by its own name (the router
+                    # knows where it stands and says "Going to the trash.")
+                    "trash",
                 ],
                 "description": (
                     "'here' ONLY with confirm_drop at 'Where should I drop "
@@ -329,7 +332,7 @@ INTENT_TOOL = {
                     # 2026-12-04 (Majd): the trash bin stands at one drop side
                     f"The trash bin stands at drop_{TRASH_SIDE}: 'in the trash' / "
                     "'throw it away' / 'in the bin' / 'trash it' -> "
-                    f"'drop_{TRASH_SIDE}' together with then='release_home' "
+                    "'trash' together with then='release_home' "
                     "(carried there, released, straight home — never ask a side "
                     "or anything else for the trash).\n"
                     # 2026-12-04 (Majd): the bowl, a drop place of its own

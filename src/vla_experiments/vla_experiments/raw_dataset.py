@@ -178,6 +178,10 @@ def canonical_instruction(action: str, obj=None, attrs=None, fallback: str = "")
     if a.startswith("drop_") and a.endswith(("_release", "_release_home")):
         # 2026-09-28: the instant path's compounds (drop_right_release_home …),
         # worded like the same answer through the LLM (confirm_drop + then).
+        if a.startswith(("drop_bowl", "drop_trash")):
+            # 2026-12-04: the places ordered by name
+            return ("put it in the bowl" if a.startswith("drop_bowl") else "put it in the trash") + (
+                " and go back home" if a.endswith("_home") else "")
         side = "right" if a.startswith("drop_right") else "left"
         return f"drop it on the {side} side" + (", hand it over and go back home"
                                                   if a.endswith("_home") else " and hand it over")

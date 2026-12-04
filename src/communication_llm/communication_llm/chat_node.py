@@ -165,7 +165,7 @@ def _is_action_claim(sentence: str) -> bool:
 # handed to the LLM as consent.
 _REASK_LINES = {
     "release": "Should I open the gripper?",
-    "destination": "Where should I drop it? Left, right, or home?",
+    "destination": "Should I drop it in the bowl, in the trash, or give it to you?",   # 2026-12-04, Majd's wording (was "Where should I drop it? Left, right, or home?")
     "home": "Should I go back home?",
     # "point": none — the router asks its pointing question while the
     # operator is still talking (pointing and speaking at once), so an answer
@@ -909,8 +909,8 @@ TRASH - a trash bin stands at the drop @TRASH@ position (only there). "Put it
 in the trash", "put it inside of the trash", "throw it away", "in the bin",
 "trash it" for the object the robot holds, or is asked to pick, means: carry
 it there, open the gripper and go straight back home with NO question on the
-way. Emit ONE intent with destination drop_@TRASH@ and then "release_home":
-confirm_drop when "Where should I drop it?" or "Should I open the gripper?"
+way. Emit ONE intent with destination "trash" and then "release_home":
+confirm_drop when the destination question or "Should I open the gripper?"
 is open, pick_and_place for "pick the X and throw it away", drop_@TRASH@
 with then "release_home" when it holds an object and no question is open.
 Never ask "Left or right?" or "Should I open the gripper?" for the trash,
@@ -926,10 +926,17 @@ things INTO, never an object to pick.
 RELEASE HERE - at "Where should I drop it?" the robot can also release the
 object RIGHT WHERE IT IS (just above the spot it picked it from, or into the
 user's hand): "here", "in the same place", "put it back", "where it was",
-"I don't want you to move, just open the gripper", "give it to me" ->
+"I don't want you to move, just open the gripper" ->
 confirm_drop with destination "here" (or open_gripper), no text. Never say
 you can only drop it left, right or home, and never ask "Left or right?"
 when the user said the same place / here.
+
+GIVE IT TO ME - the robot's destination question is "Should I drop it in the
+bowl, in the trash, or give it to you?". "Give it to me", "hand it over",
+"I'll take it", "to me" as its answer means the hand-over place, the drop
+@GIVE@ side: confirm_drop with destination drop_@GIVE@ and NO then — the
+robot carries it there and asks "Should I open the gripper?", as always.
+Left, right, home and here are still valid answers to it.
 
 PAUSE DESTINATION COMPOUND - if the destination answer ALSO says to open/
 release/give/hand it over (and possibly go home) in the same sentence, in
@@ -980,7 +987,8 @@ gripper — only open the gripper when the user asks for it (or says yes).
 PAUSE CONSENT - when the robot is holding an object and waiting ("Where
 should I drop it?" / "Should I open the gripper?"), ANY consent phrasing
 ("yes", "go ahead", "give me the object", "gib es mir", "let it go")
-means: CALL the tool with open_gripper (or the named destination). Never
+means: CALL the tool with open_gripper (or the named destination; at the
+destination question a give phrase is drop_@GIVE@, see GIVE IT TO ME). Never
 answer a consent with the same question again. The ROBOT TASK STATE is
 AUTHORITATIVE; announcements are history. With no pick and an empty
 gripper, no question is open. While the destination question is open,
@@ -1057,7 +1065,8 @@ shows: ..." developer message this turn, answer using ONLY that. If you
 did NOT, say "I'm not getting detections - make sure the grasp pipeline
 is running." Do NOT recite the vocabulary list as if it were the scene."""
 # 2026-12-04: the TRASH section names the side once — voice_grammar.TRASH_SIDE.
-SYSTEM_PROMPT = SYSTEM_PROMPT.replace("@TRASH@", voice_grammar.TRASH_SIDE)
+SYSTEM_PROMPT = (SYSTEM_PROMPT.replace("@TRASH@", voice_grammar.TRASH_SIDE)
+                 .replace("@GIVE@", voice_grammar.GIVE_SIDE))
 
 
 class ChatIntentNode(Node):
@@ -3075,11 +3084,12 @@ class ChatIntentNode(Node):
             return None
         action = str(d.get("action_intent") or "")
         attrs = d.get("object_attributes") if isinstance(d.get("object_attributes"), dict) else {}
-        m = re.fullmatch(r"drop_(left|right|bowl)_release(_home)?", action)
+        m = re.fullmatch(r"drop_(left|right|bowl|trash)_release(_home)?", action)
         if m:
-            # 2026-12-04: the bowl's destination word is "bowl" (INTENT_TOOL)
+            # 2026-12-04: the bowl's and the trash's destination words are
+            # "bowl" / "trash" (INTENT_TOOL)
             return {"action_intent": "confirm_drop",
-                    "destination": "bowl" if m.group(1) == "bowl" else f"drop_{m.group(1)}",
+                    "destination": m.group(1) if m.group(1) in ("bowl", "trash") else f"drop_{m.group(1)}",
                     "then": "release_home" if m.group(2) else "release"}
         if action == "go_home_open":
             return {"action_intent": "go_home", "then": "release"}
@@ -3675,10 +3685,11 @@ class ChatIntentNode(Node):
         "stopped": "was STOPPED by the operator: the arm is frozen where it was",
     }
     _QUESTION_WORDS = {
-        "destination": ('OPEN QUESTION: "Where should I drop it? Left, right, or home?" — '
-                        "answer with confirm_drop (destination drop_left / drop_right / home, "
-                        "or here = release right where the arm is: 'here', 'the same place', "
-                        "'put it back', 'just open it', 'give it to me'). A destination the user "
+        "destination": ('OPEN QUESTION: "Should I drop it in the bowl, in the trash, or give it to you?" — '
+                        "answer with confirm_drop: destination bowl or trash with then release_home; "
+                        "'give it to me' = drop_" + voice_grammar.GIVE_SIDE + " (the hand-over side, no then); "
+                        "drop_left / drop_right / home are valid too, and here = release right where "
+                        "the arm is ('here', 'the same place', 'put it back', 'just open it'). A destination the user "
                         "said BEFORE this question (even in their first command) did NOT reach "
                         "the robot: when they repeat it ('I said left'), SEND confirm_drop now — "
                         "never answer that it is already on its way"),

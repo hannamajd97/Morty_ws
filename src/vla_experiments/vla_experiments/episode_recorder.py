@@ -122,7 +122,10 @@ MOTION_INTENTS = ["pick_and_place", "pick", "place", "drop_held", "drop_left", "
                   # the way home were labelled "pick up the tape dispenser"): the
                   # compound names chat_node's instant layer publishes.
                   "drop_right_release", "drop_left_release", "drop_right_release_home",
-                  "drop_left_release_home", "go_home_open"]
+                  "drop_left_release_home", "go_home_open",
+                  # 2026-12-04: the bowl and the trash, ordered by name
+                  "drop_bowl_release", "drop_bowl_release_home",
+                  "drop_trash_release", "drop_trash_release_home"]
 # 2026-09-28: the answers to the pointing question ("You pointed at the X.
 # Should I grasp it?") — no motion of their own and no verdict: the pick
 # they confirm arrives as the pipeline's selection record right after.

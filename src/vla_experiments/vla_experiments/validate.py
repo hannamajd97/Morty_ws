@@ -234,7 +234,8 @@ TOKEN_ACTION = {"home": "go_home", "drop_left": "drop_left", "drop_right": "drop
                 "release_home": "release_home", "stay": "stay", "here": "confirm_drop", "close": "close_gripper"}
 ANSWER_ACTIONS = ("confirm_drop", "drop_left", "drop_right", "go_home", "open_gripper", "release", "release_home",
                   "stay", "close_gripper", "carry_release", "go_home_open", "drop_right_release", "drop_left_release",
-                  "drop_right_release_home", "drop_left_release_home")
+                  "drop_right_release_home", "drop_left_release_home",
+                  "drop_bowl_release", "drop_bowl_release_home", "drop_trash_release", "drop_trash_release_home")
 
 
 def _attach_intents(cmds: Dict[str, dict], meta: dict) -> None:

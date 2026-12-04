@@ -27,6 +27,9 @@ from rclpy.qos import (
     ReliabilityPolicy,
 )
 from ur3e_fast_observation.latest_message import LatestMessage
+# 2026-12-04: where the trash bin stands — one constant, owned by the voice
+# grammar (pure module: only ``re``), read here and by the model's prompt.
+from communication_llm.voice_grammar import TRASH_SIDE
 from sensor_msgs.msg import JointState
 from std_msgs.msg import Bool, Int32, Int64, String
 from vision_msgs.msg import Detection2D
@@ -80,6 +83,15 @@ _DESTINATION_WORDS = {
     # 2026-12-04 (Majd: "a new drop place, it is called BOWL"): the third
     # drop place — the executor's resume word "bowl" (its drop_bowl_target).
     "bowl": "bowl", "drop_bowl": "bowl", "the bowl": "bowl",
+    # 2026-12-04: the trash is a NAME for the drop side it stands at — the
+    # executor is given that side, Morty says "the trash" (_spoken_place).
+    "trash": f"drop_{TRASH_SIDE}", "the trash": f"drop_{TRASH_SIDE}",
+}
+
+# The compound orders that name a place, and the word Morty uses for it.
+_PLACE_ORDERS = {
+    "drop_trash_release": "trash", "drop_trash_release_home": "trash",
+    "drop_bowl_release": "bowl", "drop_bowl_release_home": "bowl",
 }
 
 # Intents whose ONLY job, while the executor is paused, is to answer that
@@ -95,6 +107,7 @@ RESUME_STYLE_INTENTS = {
     "drop_right_release", "drop_left_release",
     "drop_right_release_home", "drop_left_release_home",
     "drop_bowl_release", "drop_bowl_release_home",
+    "drop_trash_release", "drop_trash_release_home",
     "go_home", "home",
     # v2 atomic carry+release (2026-08-31): only meaningful at the
     # release pause; a straggler with no pause open must be swallowed
@@ -871,6 +884,16 @@ class IntentRouterNode(Node):
             self._narrate_ignored_resume(action, "")
             return
 
+        # 2026-12-04 (Majd: "it says going to the drop left instead of going
+        # to the trash"): the place the operator NAMED, for the line spoken
+        # when the executor accepts the destination (_say_going_to). Set by
+        # every destination answer — before the pause branches below, which
+        # return — so an old word never outlives its order.
+        if action in _PLACE_ORDERS or action in ("confirm_drop", "drop_right", "drop_left", "go_home"):
+            _attrs0 = intent.get("object_attributes")
+            _word0 = str(_attrs0.get("destination") or "").strip().lower() if isinstance(_attrs0, dict) else ""
+            self._spoken_place = _PLACE_ORDERS.get(action) or ("trash" if _word0 in ("trash", "the trash") else "")
+
         # Release-pause bypass: arm is at the drop pose, gripper still
         # closed, waiting for the user to say "release" / "open". We
         # route open_gripper (and the safety-net affirmation phrases
@@ -1060,7 +1083,11 @@ class IntentRouterNode(Node):
             # its release pause).
             "drop_bowl_release": ("bowl", "+release"),
             "drop_bowl_release_home": ("bowl", "+release_home"),
+            # 2026-12-04: the trash, by name — sent as the side it stands at.
+            "drop_trash_release": (f"drop_{TRASH_SIDE}", "+release"),
+            "drop_trash_release_home": (f"drop_{TRASH_SIDE}", "+release_home"),
         }
+
         # 2026-09-25: _pick_in_flight() also counts pointing / GUI picks once
         # the task state is known (phase != idle) — those used to turn a
         # "put it on the left" into a real MoveToNamedPose goal while the
@@ -1153,6 +1180,10 @@ class IntentRouterNode(Node):
                     self._narrate_ignored_resume(action, _tok)
                 return
             if action == "confirm_drop":
+                # 2026-12-04: a place NAME ("trash") goes to the executor as
+                # the drop word it stands for; drop_right / home / bowl map
+                # to themselves.
+                dest = _DESTINATION_WORDS.get(dest, dest)
                 dest = dest or "drop_right"
                 # Compound plan (2026-08-25): "drop right, open the
                 # gripper and go home" in ONE sentence — carry the
@@ -1550,6 +1581,7 @@ class IntentRouterNode(Node):
                 "drop_center": "drop",
                 "home": "home",
                 "bowl": "bowl",          # 2026-12-04: the third drop place
+                "trash": f"drop_{TRASH_SIDE}_side",   # the side the trash stands at
             }
             chosen_drop = drop_map.get(destination) or ""
             # 2026-09-25: the executor's configured drop pose for that side
@@ -2361,6 +2393,8 @@ class IntentRouterNode(Node):
             "drop_left_release_home": "drop_left+release_home",
             "drop_bowl_release": "bowl+release",                      # 2026-12-04
             "drop_bowl_release_home": "bowl+release_home",
+            "drop_trash_release": f"drop_{TRASH_SIDE}+release",
+            "drop_trash_release_home": f"drop_{TRASH_SIDE}+release_home",
         }
         if action in compound:
             return compound[action]
@@ -3999,13 +4033,17 @@ class IntentRouterNode(Node):
                     f"latched for cycle {latch['cycle']}, pause of cycle {_cid}.")
             if label:
                 human = self._object_words(label)
+                # 2026-12-04 (Majd: "it should ask: should I drop it inside
+                # of the bowl or the trash or give it to you" — give = the
+                # hand-over at the right side, as always). Left, right, home
+                # and here still answer it.
                 prompt = (
-                    f"Got the {human}. Where should I drop it? "
-                    f"Left, right, or home?"
+                    f"Got the {human}. Should I drop it in the bowl, "
+                    f"in the trash, or give it to you?"
                 )
             else:
                 prompt = (
-                    "Got it. Where should I drop it? Left, right, or home?"
+                    "Got it. Should I drop it in the bowl, in the trash, or give it to you?"
                 )
             self._narrate(prompt)
         elif data == "awaiting_release":
@@ -4225,6 +4263,11 @@ class IntentRouterNode(Node):
         R5, on redirect:<t> (a side claimed at the release question)."""
         if target == "grasp_spot":
             return   # 2026-09-29: release here — "Opening the gripper." follows at once
+        # 2026-12-04: the trash is at a drop side, and was asked for by name.
+        place, self._spoken_place = getattr(self, "_spoken_place", ""), ""
+        if place == "trash" and TRASH_SIDE in target:
+            self._narrate("Going to the trash.")
+            return
         if "right" in target:
             self._narrate("Going to drop right.")
         elif "left" in target:

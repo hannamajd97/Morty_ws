@@ -105,7 +105,7 @@ def main() -> int:
     check("Starting grasp on the Vitamin B12 tube." in said, f"start line: {said[-2:]!r}")
     r._on_interactive_status(String(data="paused"))
     time.sleep(0.3)
-    check(any(s.startswith("Got the Vitamin B12 tube. Where should I drop it?") for s in said),
+    check(any(s.startswith("Got the Vitamin B12 tube. Should I drop it in the bowl") for s in said),
           f"destination line: {said[-1:]!r}")
 
     print("4. the next (voice) pick of a tube is 'the vitamin tube' again", flush=True)

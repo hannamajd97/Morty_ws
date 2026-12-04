@@ -37,9 +37,11 @@ the legacy compound actions drop_<side>_release[_home] and go_home_open.
 
 2026-12-04 (Majd): the trash bin stands at the TRASH_SIDE drop pose. A whole
 "put it in the trash" at the destination or release question is the same
-compound, drop_<TRASH_SIDE>_release_home (see DEST_TRASH); the bowl is a
-third drop place of its own: "put it in the bowl" is drop_bowl_release_home
-(DEST_BOWL).
+compound under its own name, drop_trash_release_home (see DEST_TRASH; the
+router maps it to drop_<TRASH_SIDE>); the bowl is a third drop place of its
+own: "put it in the bowl" is drop_bowl_release_home (DEST_BOWL). At the
+destination question "give it to me" is drop_<GIVE_SIDE>, the hand-over
+side (DEST_GIVE).
 
 2026-09-25 (Majd's B1): ``match_pick`` — a WHOLE plain pick of a known
 object ("Grasp for me the vitamin tube.", "Give me the small bottle.") for
@@ -227,6 +229,23 @@ def _dest_place(noun: str, also: str = "") -> "re.Pattern[str]":
 DEST_TRASH = _dest_place(_TRASH_NOUN, r"|(?:throw|toss|chuck) " + _PLACE_IT + r" (?:away|out)"
                          + r"|(?:trash|bin) " + _PLACE_IT)
 DEST_BOWL = _dest_place(_BOWL_NOUN)
+
+# 2026-12-04 (Majd: Morty should ask "should I drop it inside of the bowl or
+# the trash or give it to you", and "give it to you means give it to you on
+# the right side like always"): at the destination question a GIVE answer is
+# the hand-over side — the object is carried there and Morty asks "Should I
+# open the gripper?", as a plain side answer always did. Until now a bare
+# "give it to me" opened the gripper where the arm stood (2026-09-29); that
+# stays for the words that say so (here, the same place, just open it).
+GIVE_SIDE = "right"
+_GIVE = (r"(?:give (?:me )?(?:it|that|this|the object|the objects)(?: back)?(?: to me)?|give (?:it )?(?:back )?to me"
+         r"|hand (?:it|that|this|the object)(?: over)?(?: to me)?|hand (?:it )?over"
+         r"|pass (?:it|that|this|the object)(?: to me)?|(?:i'll|i will|let me) take (?:it|that|this)"
+         r"|to me|for me|gib es mir|gib (?:es )?her)")
+DEST_GIVE = _whole(r"(?:" + AFF + r" )?" + _LEAD + _GIVE + r"(?: (?:now|then))?")
+_GIVE_WORD = re.compile(r"(?<![\w'-])(?:give|hand|pass|gib)(?![\w'-])")
+# Words that keep a give sentence a release where the arm is.
+_HERE_WORD = re.compile(r"(?<![\w'-])(?:open|opens|release|let|here|same|move)(?![\w'-])")
 # A sentence that names one of these places speaks about a release THERE.
 _PLACE_WORD = re.compile(_word(r"(?:" + _TRASH_NOUN + r"|" + _BOWL_NOUN + r")"))
 # 2026-09-25 (Majd's I1): a whole NO to "Where should I drop it?" — the
@@ -543,8 +562,11 @@ def classify(text: str, question: str = "", fresh: bool = False,
             # bowl." — carried there, released and straight home, nothing
             # asked. Before the consent tests below: "release it into the
             # trash" must not open where the arm stands.
+            # The trash goes out under its own name: the router maps it to
+            # its drop side and says "Going to the trash." (it said "Going
+            # to drop left." the first evening).
             if DEST_TRASH.match(t):
-                return ("answer", f"drop_{TRASH_SIDE}_release_home")
+                return ("answer", "drop_trash_release_home")
             if DEST_BOWL.match(t):
                 return ("answer", "drop_bowl_release_home")
         if question == "release":
@@ -605,6 +627,12 @@ def classify(text: str, question: str = "", fresh: bool = False,
             # same place.", "Put it back.", "Just open it, give it to me."
             # The router turns an open at this question into the executor's
             # "here" (no transport).
+            # 2026-12-04: "Give it to me." = the hand-over side (see
+            # DEST_GIVE) — whole, or a short consent that says give and
+            # nothing about opening here.
+            if ext_dest and (DEST_GIVE.match(t) or (
+                    _release_consent(t) and _GIVE_WORD.search(t) and not _HERE_WORD.search(t))):
+                return ("answer", f"drop_{GIVE_SIDE}")
             if DEST_HERE.match(t) or OPEN.match(t) or _release_consent(t):
                 return ("answer", "open_gripper")
             if ext_dest:
