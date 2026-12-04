@@ -23,8 +23,14 @@ module gives the rest of the table a proper existence:
   several objects in one picture is slower and worse). The request runs on
   its own thread; the detection thread never waits.
 
+  Since 2026-12-04 the name can come from GWDG instead
+  (``open_set_naming_backend`` = "cloud": Qwen 3.6 35B, nothing on the
+  graphics card; see cloud_naming.py for the measurements, the name memory
+  and the request budget). "local" is this path, unchanged.
+
 The result is a detection dict in the trained YOLO's format plus
-``source="q8b"``; YOLO's own carry ``source="ys"``. They join the same
+``source="q8b"`` (``"q35"`` for a name from the cloud model); YOLO's own
+carry ``source="ys"``. They join the same
 ``detections_cache``, so the precompute cache, the overlay, pointing and
 voice treat a named unknown object like any other. ``open_set_enabled``
 false leaves the frame loop exactly as before.
@@ -43,6 +49,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
+
+from .cloud_naming import CLOUD_MODEL, GWDG_CHAT_URL, CloudNamer, NameMemory
 
 _ASSET = "yoloe-26m-seg-pf.pt"
 _PROMPT = "What object is this? Answer with 1-3 words only."
@@ -98,6 +106,11 @@ class OpenSetDetector:
         self._service_warned = 0.0
         self._stat_t = time.monotonic()
         self._stat = {"frames": 0, "yoloe_ms": 0.0, "named": 0, "name_s": 0.0}
+        # Cloud naming (2026-12-04): its client is built on first use, the
+        # name memory lives with the detector (used by the cloud path only).
+        self._cloud: Optional[CloudNamer] = None
+        self._cloud_url = ""
+        self._memory = NameMemory()
         threading.Thread(target=self._naming_worker, name="open_set_naming", daemon=True).start()
 
     # ---- parameters ---------------------------------------------------------
@@ -111,6 +124,13 @@ class OpenSetDetector:
     @property
     def enabled(self) -> bool:
         return bool(self._p("open_set_enabled", False))
+
+    @property
+    def cloud(self) -> bool:
+        """Names come from GWDG (open_set_naming_backend = "cloud"), not from
+        the naming service on this machine. Read live: the GUI switches it
+        on a running pipeline."""
+        return str(self._p("open_set_naming_backend", "local")).strip().lower() == "cloud"
 
     # ---- model ----------------------------------------------------------------
     def _weights_path(self) -> str:
@@ -263,6 +283,8 @@ class OpenSetDetector:
                 if label:
                     tr.name, tr.source = label, "id"
                     d["label"], d["source"], d["named"] = label, "id", True
+                elif self.cloud and self._remembered(tr, crop, now):
+                    d["label"], d["source"], d["named"] = tr.name, tr.source, True
                 else:
                     tr.pending = True
                     self._jobs.put((tr, crop))
@@ -276,12 +298,16 @@ class OpenSetDetector:
         while True:
             tr, crop = self._jobs.get()
             t = time.monotonic()
+            cloud = self.cloud
             name, err = self._ask(crop)
             with self._lock:
                 tr.pending = False
                 if name:
                     tr.name = name
                     tr.tries = 0
+                    if cloud:
+                        tr.source = "q35"
+                        self._memory.remember(crop, tr.bbox, name, time.monotonic())
                     self._stat["named"] += 1
                     self._stat["name_s"] += time.monotonic() - t
                 else:
@@ -304,8 +330,14 @@ class OpenSetDetector:
         ok, buf = cv2.imencode(".png", crop)
         if not ok:
             return None, "encode failed"
+        png_b64 = base64.b64encode(buf.tobytes()).decode()
+        if self.cloud:
+            # 2026-12-04: the same crop, question and answer length, sent to
+            # GWDG (budget, pause and key handling in CloudNamer).
+            text, err = self._cloud_namer().ask(png_b64, _PROMPT, int(self._p("open_set_name_tokens", 6)))
+            return (clean_name(text), None) if text else (None, err)
         payload = {"messages": [{"role": "user", "content": [
-            {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(buf.tobytes()).decode()}},
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64," + png_b64}},
             {"type": "text", "text": _PROMPT}]}],
             "max_tokens": int(self._p("open_set_name_tokens", 6)), "temperature": 0}
         url = str(self._p("open_set_naming_url", "http://127.0.0.1:8090/v1/chat/completions"))
@@ -316,6 +348,36 @@ class OpenSetDetector:
             return clean_name(text), None
         except Exception as e:  # noqa: BLE001 - service down, timeout, bad reply
             return None, f"{type(e).__name__}: {str(e)[:80]}"
+
+    def _cloud_namer(self) -> CloudNamer:
+        """The GWDG client, built on first use and rebuilt when its model or
+        address is changed on the running pipeline."""
+        model = str(self._p("open_set_cloud_model", CLOUD_MODEL))
+        url = str(self._p("open_set_cloud_url", GWDG_CHAT_URL))
+        if self._cloud is None or (self._cloud.model, self._cloud_url) != (model, url):
+            log = self._node.get_logger()
+            self._cloud_url = url
+            self._cloud = CloudNamer(
+                lambda level, msg: getattr(log, level if level in ("info", "warn", "error") else "info")(msg),
+                url=url, model=model,
+                timeout_s=float(self._p("open_set_cloud_timeout_s", 3.0)),
+                day_cap=int(self._p("open_set_cloud_day_cap", 300)),
+                month_cap=int(self._p("open_set_cloud_month_cap", 1500)))
+            log.info(f"[open-set] names come from GWDG: {model} (thinking off, "
+                     f"budget {self._cloud.day_cap}/day, {self._cloud.month_cap}/month)")
+        return self._cloud
+
+    def _remembered(self, tr: _Track, crop: np.ndarray, now: float) -> bool:
+        """Cloud path: give ``tr`` the name its object already got (see
+        NameMemory) instead of spending a request. Detection thread; the
+        memory is read and written under ``_lock`` (the worker writes it)."""
+        with self._lock:
+            self._memory.keep_s = float(self._p("open_set_name_memory_s", 600.0))
+            name = self._memory.lookup(crop, tr.bbox, now)
+            if not name:
+                return False
+            tr.name, tr.source = name, "q35"
+        return True
 
     def _log_stats(self) -> None:
         now = time.monotonic()
@@ -329,6 +391,15 @@ class OpenSetDetector:
             self._node.get_logger().info(
                 f"[open-set] YOLOE {s['yoloe_ms'] / s['frames']:.0f} ms/frame over {s['frames']} frames | "
                 f"{n_tr} unknown tracked, {n_named} named"
-                + (f" | naming {s['name_s'] / s['named']:.2f} s each" if s["named"] else ""))
+                + (f" | naming {s['name_s'] / s['named']:.2f} s each" if s["named"] else "")
+                + self._cloud_stats())
         self._stat = {"frames": 0, "yoloe_ms": 0.0, "named": 0, "name_s": 0.0}
         self._stat_t = now
+
+    def _cloud_stats(self) -> str:
+        """The cloud path's part of the 10-second status line."""
+        if not self.cloud or self._cloud is None:
+            return ""
+        day_n, month_n = self._cloud.usage()
+        return (f" | cloud {self._cloud.model}: {self._memory.hits} names from memory, "
+                f"requests today {day_n}/{self._cloud.day_cap}, month {month_n}/{self._cloud.month_cap}")

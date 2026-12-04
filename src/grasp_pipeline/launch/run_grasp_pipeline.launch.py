@@ -193,6 +193,9 @@ def generate_launch_description():
                               default_value=os.environ.get("MORTY_OPEN_SET", "false")),
         DeclareLaunchArgument("identity_check_enabled",
                               default_value=os.environ.get("MORTY_OPEN_SET", "true")),
+        # 2026-12-04: "local" = Qwen3-VL-8B on this machine (as before),
+        # "cloud" = Qwen 3.6 35B at GWDG (perception/cloud_naming.py).
+        DeclareLaunchArgument("open_set_naming_backend", default_value="local"),
         # GraspGen checkpoint and its fingertip distance (2026-09-24): the GUI
         # passes the model its service runs (morty_gui/graspgen_models.py).
         DeclareLaunchArgument("graspgen_model", default_value=""),
@@ -480,6 +483,7 @@ def generate_launch_description():
             {"graspgen_precompute": ParameterValue(LaunchConfiguration("graspgen_precompute"), value_type=bool)},
             {"precompute_stable_s": ParameterValue(LaunchConfiguration("precompute_stable_s"), value_type=float)},
             {"open_set_enabled": ParameterValue(LaunchConfiguration("open_set_enabled"), value_type=bool)},
+            {"open_set_naming_backend": ParameterValue(LaunchConfiguration("open_set_naming_backend"), value_type=str)},
             {"graspgen_model": ParameterValue(LaunchConfiguration("graspgen_model"), value_type=str)},
             {"graspgen_origin_to_fingertip_m": ParameterValue(LaunchConfiguration("graspgen_origin_to_fingertip_m"), value_type=float)},
             {"identity_check_enabled": ParameterValue(LaunchConfiguration("identity_check_enabled"), value_type=bool)},

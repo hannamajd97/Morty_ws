@@ -1870,7 +1870,7 @@ class YoloLiveSelectGrasp(Node):
                         d_copy["simplified_label"] = simple_name
                         # Named unknown objects are all kept: two "white box"
                         # on the table are two objects, not a ghost.
-                        if simple_name.lower() in MULTI_INSTANCE_LABELS or d_copy.get("source") in ("q8b", "id"):
+                        if simple_name.lower() in MULTI_INSTANCE_LABELS or d_copy.get("source") in ("q8b", "q35", "id"):
                             multi_instance.append(d_copy)
                         else:
                             prev = by_label_best.get(simple_name)

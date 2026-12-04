@@ -29,8 +29,11 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 # "fps drops until stuck" spiral. Inherited by rviz2 spawned from here.
 os.environ.setdefault("__GL_SYNC_TO_VBLANK", "0")
 
+import json
+import re
 import subprocess
-from typing import Dict, List
+import time
+from typing import Dict, List, Tuple
 
 __all__ = [
     "ALL_TUNABLE_PARAMS",
@@ -358,6 +361,35 @@ NAMING_SERVICE_CMD = [
     "--no-mmproj-offload",
 ]
 NAMING_LOG = os.path.expanduser("~/morty_ws/logs/naming_gui.log")
+
+
+def gwdg_key_present() -> bool:
+    """A GWDG_API_KEY exists for the pipeline's cloud naming (environment or
+    ~/morty_ws/.morty_env). Only its presence is looked at, never its value.
+    The pipeline reads it the same way (grasp_pipeline/perception/
+    cloud_naming.py, which the GUI must not import: it pulls in the
+    pipeline's perception package)."""
+    if os.environ.get("GWDG_API_KEY", "").strip():
+        return True
+    try:
+        with open(os.path.expanduser("~/morty_ws/.morty_env")) as fh:
+            return any(re.match(r"\s*(?:export\s+)?GWDG_API_KEY\s*=\s*['\"]?[^'\"\s#]+", line) for line in fh)
+    except OSError:
+        return False
+
+
+def gwdg_naming_usage() -> Tuple[int, int]:
+    """(requests today, requests this month) the pipeline spent on cloud
+    names — its counter file ~/.morty/gwdg_naming_usage.json; 0 for a day or
+    month that has not begun in the file."""
+    try:
+        with open(os.path.expanduser("~/.morty/gwdg_naming_usage.json")) as fh:
+            d = json.load(fh)
+        today = time.strftime("%Y-%m-%d")
+        return (int(d.get("day_n", 0)) if d.get("day") == today else 0,
+                int(d.get("month_n", 0)) if d.get("month") == today[:7] else 0)
+    except (OSError, ValueError, TypeError):
+        return 0, 0
 NAMED_POSE_LOG = os.path.expanduser("~/morty_ws/logs/named_pose_gui.log")
 NAMING_PGREP = r"llama-server.*qwen3-vl-8b-q4_k_[m]"
 GRASPGEN_PGREP = r"graspgen_service\.p[y]"

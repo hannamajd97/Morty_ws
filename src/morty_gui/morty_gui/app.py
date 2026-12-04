@@ -252,7 +252,7 @@ class OperatorWindow(QtWidgets.QMainWindow):
         df = QtWidgets.QVBoxLayout(det_tab)
         _qs = QtCore.QSettings("morty", "morty_gui")
         self.cb_open_set = QtWidgets.QCheckBox(
-            "Detect unknown objects  (YOLOE draws the boxes, Qwen3-VL-8B names them)")
+            "Detect unknown objects  (YOLOE draws the boxes, the naming model below names them)")
         # 2026-10-02 (Majd): off unless switched on — the naming service
         # eats ~4 GB of the 8 GB card.
         self.cb_open_set.setChecked(_qs.value("open_set_enabled", False, type=bool))
@@ -262,6 +262,29 @@ class OperatorWindow(QtWidgets.QMainWindow):
             "is started with the pipeline and holds ~4 GB of the graphics card. "
             "Off: the trained YOLO alone, exactly the system as before, nothing else loaded.")
         df.addWidget(self.cb_open_set)
+        # 2026-12-04 (Majd: "leave the old settings and make a new setting
+        # for it so I can switch when I want to make it fast" — the naming
+        # model on this machine holds ~4 GB of the 8 GB card next to YOLO):
+        # WHO names the unknown objects. "local" is the setting as it was;
+        # "cloud" sends each new object's crop to Qwen 3.6 35B at GWDG
+        # (grasp_pipeline/perception/cloud_naming.py), and then the local
+        # service is not started at all.
+        _nm_row = QtWidgets.QHBoxLayout()
+        _nm_row.addWidget(QtWidgets.QLabel("    Naming model:"))
+        self.naming_combo = QtWidgets.QComboBox()
+        self.naming_combo.addItem("on this machine — Qwen3-VL-8B (~4 GB of the graphics card)", "local")
+        self.naming_combo.addItem("GWDG cloud — Qwen 3.6 35B (no graphics memory, needs the network)", "cloud")
+        self.naming_combo.setCurrentIndex(
+            1 if str(_qs.value("open_set_naming_backend", "local")) == "cloud" else 0)
+        self.naming_combo.setToolTip(
+            "Used when 'Detect unknown objects' is on.\n"
+            "On this machine: as before — the naming service is loaded with the pipeline (q8b in the overlay).\n"
+            "GWDG cloud: nothing is loaded on the graphics card; each NEW object is sent once as a small "
+            "picture (q35 in the overlay), an object that comes back keeps its name without a request. "
+            "The key allows a limited number of requests (shared with Morty's hearing): at most 300 a day "
+            "and 1500 a month are spent on names, after that new objects are called 'object'.")
+        _nm_row.addWidget(self.naming_combo, 1)
+        df.addLayout(_nm_row)
         self.cb_identity = QtWidgets.QCheckBox(
             "Check the trained YOLO's names against the reference photos  (DINOv2, 10 ms)")
         self.cb_identity.setChecked(_qs.value("identity_check_enabled", True, type=bool))
@@ -339,6 +362,8 @@ class OperatorWindow(QtWidgets.QMainWindow):
         df.addLayout(MotionWindow._apply_row(self.det_apply_btn, self.det_apply_status))
         for _cb in (self.cb_open_set, self.cb_identity):
             _cb.toggled.connect(lambda _on: self.det_apply_status.setText("changed — press Apply"))
+        self.naming_combo.currentIndexChanged.connect(
+            lambda _i: self.det_apply_status.setText("changed — press Apply"))
         self.det_status = QtWidgets.QLabel("")
         self.det_status.setWordWrap(True)
         self.det_status.setStyleSheet(f"color:{GREY}; font-size:10px;")
@@ -1963,17 +1988,25 @@ class OperatorWindow(QtWidgets.QMainWindow):
         the running pipeline, read them back, start/stop the naming service."""
         want = {"open_set_enabled": bool(self.cb_open_set.isChecked()),
                 "identity_check_enabled": bool(self.cb_identity.isChecked()),
-                "use_mediapipe_selection": bool(self.cb_pointing.isChecked())}
+                "use_mediapipe_selection": bool(self.cb_pointing.isChecked()),
+                "open_set_naming_backend": self._naming_backend()}
         qs = QtCore.QSettings("morty", "morty_gui")
         for k, v in want.items():
             qs.setValue(k, v)
         if not self._pipeline.running():
+            # A local service left running is stopped here too when it is no
+            # longer wanted (cloud names, or unknown objects off): its ~4 GB
+            # are the reason for the switch.
+            if self._naming.running() and not self._local_naming_wanted():
+                self._naming.stop()
             self.det_apply_status.setText("saved — used when the pipeline next starts")
             return
         if not self.bridge.set_pipeline_params(want):
             self.det_apply_status.setText("✗ NOT applied — pipeline parameter service unreachable")
             return
-        if want["open_set_enabled"]:
+        # 2026-12-04: the local service is wanted only for local names —
+        # switching to the cloud model stops it and frees its ~4 GB.
+        if self._local_naming_wanted():
             self._start_naming_service()
         elif self._naming.running():
             self._naming.stop()
@@ -1982,11 +2015,22 @@ class OperatorWindow(QtWidgets.QMainWindow):
         if got and self._readback_matches(got, want):
             self.det_apply_status.setText(
                 f"✓ applied {time.strftime('%H:%M:%S')} — unknown objects "
-                f"{'ON' if want['open_set_enabled'] else 'OFF'}, name check "
+                f"{'ON' if want['open_set_enabled'] else 'OFF'}"
+                + (f" (names: {'GWDG cloud' if want['open_set_naming_backend'] == 'cloud' else 'this machine'})"
+                   if want["open_set_enabled"] else "") + ", name check "
                 f"{'ON' if want['identity_check_enabled'] else 'OFF'}, hand pointing "
                 f"{'ON' if want['use_mediapipe_selection'] else 'OFF'}")
         else:
             self.det_apply_status.setText("✓ sent, but the pipeline's read-back did not match")
+
+    def _naming_backend(self) -> str:
+        """"local" or "cloud": the Detection tab's naming model."""
+        return str(self.naming_combo.currentData() or "local")
+
+    def _local_naming_wanted(self) -> bool:
+        """The naming service on this machine is needed: unknown objects are
+        on AND their names come from it (not from the cloud model)."""
+        return bool(self.cb_open_set.isChecked()) and self._naming_backend() == "local"
 
     def _start_naming_service(self) -> None:
         """Qwen3-VL-8B behind llama-server, adopted if a previous session
@@ -2047,19 +2091,30 @@ class OperatorWindow(QtWidgets.QMainWindow):
         parts["graspgen"] = self._graspgen.running() and graspgen_log_ready()
         self._on_gg_combo()
         parts["executor"] = self.bridge.executor_alive()
-        if self.cb_open_set.isChecked():
+        if self._local_naming_wanted():
             try:
                 import urllib.request
                 with urllib.request.urlopen("http://127.0.0.1:8090/health", timeout=0.5) as r:
                     parts["naming"] = (r.status == 200)
             except Exception:
                 parts["naming"] = False
+        elif self.cb_open_set.isChecked():
+            # Cloud names: nothing to load — ready when the key is there.
+            parts["naming"] = gwdg_key_present()
         self._ready_parts = parts
 
     def _refresh_detection_status(self) -> None:
         if not hasattr(self, "det_status"):
             return
-        naming = "running" if self._naming.running() else "stopped"
+        if self._naming_backend() == "cloud" and self.cb_open_set.isChecked():
+            u_day, u_month = gwdg_naming_usage()
+            naming_txt = (f"names from GWDG (Qwen 3.6 35B): {u_day} requests today, {u_month} this month"
+                          if gwdg_key_present() else
+                          "names from GWDG: ✗ GWDG_API_KEY missing in ~/morty_ws/.morty_env")
+            if self._naming.running():
+                naming_txt += "   ·   local naming service still running — press Apply to stop it"
+        else:
+            naming_txt = "naming service: " + ("running" if self._naming.running() else "stopped")
         try:
             used = subprocess.run(["nvidia-smi", "--query-gpu=memory.used,memory.total",
                                    "--format=csv,noheader,nounits"],
@@ -2068,7 +2123,7 @@ class OperatorWindow(QtWidgets.QMainWindow):
             gpu = f"graphics card memory {u} of {t} MB" + ("  ⚠ nearly full" if t - u < 600 else "")
         except Exception:
             gpu = "graphics card memory: n/a"
-        self._det_status_text = f"naming service: {naming}   ·   {gpu}"   # applied on the UI thread in _poll
+        self._det_status_text = f"{naming_txt}   ·   {gpu}"   # applied on the UI thread in _poll
 
     def _on_drop_side(self, token: str, label: str) -> None:
         if self._software_stop_latched:
@@ -2326,6 +2381,7 @@ class OperatorWindow(QtWidgets.QMainWindow):
         if self.cb_multiview.isChecked():
             cmd.append("registration_enabled:=true")
         cmd.append(f"open_set_enabled:={'true' if self.cb_open_set.isChecked() else 'false'}")
+        cmd.append(f"open_set_naming_backend:={self._naming_backend()}")
         cmd.append(f"use_mediapipe_selection:={'true' if self.cb_pointing.isChecked() else 'false'}")
         cmd.append(f"pointing_camera:={self.pointing_cam_combo.currentData()}")
         cmd.append(f"identity_check_enabled:={'true' if self.cb_identity.isChecked() else 'false'}")
@@ -2343,8 +2399,10 @@ class OperatorWindow(QtWidgets.QMainWindow):
         cmd.append(f"graspgen_origin_to_fingertip_m:={_gg.fingertip_m}")
         # Naming service for unknown objects (2026-09-15), only when the
         # Detection tab asks for it: it holds ~5 GB of the card.
-        if self.cb_open_set.isChecked():
+        if self._local_naming_wanted():
             self._start_naming_service()
+        elif self._naming.running():
+            self._naming.stop()          # cloud names: nothing of it on the card
         pipeline_env = os.environ.copy()
         pipeline_env.update(PIPELINE_ENV_EXTRA)
         # Timestamped log for post-trial timing analysis (Majd, 2026-08-12:

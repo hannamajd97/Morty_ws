@@ -389,6 +389,19 @@ def declare_all_parameters(node: "Node") -> None:
     node.declare_parameter("open_set_naming_timeout_s", 10.0)
     node.declare_parameter("open_set_crop_px", 224)
     node.declare_parameter("open_set_name_tokens", 6)
+    # 2026-12-04 (Majd: "leave the old settings and make a new setting for it
+    # so I can switch"): where the names come from. "local" = the naming
+    # service above, unchanged; "cloud" = Qwen 3.6 35B at GWDG, nothing on
+    # the graphics card (perception/cloud_naming.py: 0.20 s per name, a name
+    # memory so a returning object costs no request, and a request budget of
+    # its own — the key's quota is shared with the hearing).
+    node.declare_parameter("open_set_naming_backend", "local")
+    node.declare_parameter("open_set_cloud_model", "qwen3.6-35b-a3b")
+    node.declare_parameter("open_set_cloud_url", "https://chat-ai.academiccloud.de/v1/chat/completions")
+    node.declare_parameter("open_set_cloud_timeout_s", 3.0)
+    node.declare_parameter("open_set_cloud_day_cap", 300)
+    node.declare_parameter("open_set_cloud_month_cap", 1500)
+    node.declare_parameter("open_set_name_memory_s", 600.0)
     # Identity check (2026-09-15): a YOLO detection must look like the
     # reference crops of its class (DINOv2 similarity) or it is handed to
     # the open-set path. Inactive until models/identity_refs exists.
