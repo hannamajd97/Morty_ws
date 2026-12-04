@@ -639,6 +639,47 @@ class MoveToNamedPoseServer(Node):
                 out.pop(0)
         return out
 
+    # A carry is taken straight to the drop only from a posture near the
+    # route's own: no joint may have further to go than this (rad).
+    _CARRY_DIRECT_MAX_JOINT_RAD = 1.7
+
+    def _carry_route(self, pose_name: str, start):
+        """(vias, fallback vias, why) for the executor's carry of a held
+        object from the grasp to ``pose_name`` (its lift -> home -> drop
+        request), or None when the pose declares no ``carry_via``.
+
+        2026-12-04 (Majd, about the bowl: "no need to go home after grasping
+        the object and then drop it inside of the bowl — grasping -> bowl
+        directly; back, bowl -> somehow -> home"): ``carry_via`` in
+        observation_poses.yaml is the pose's route FROM A GRASP — for the
+        bowl one point straight above it, so the hand climbs over the other
+        objects and comes down into the bowl. The way to and from home stays
+        the pose's ``via`` list.
+
+        Straight from the grasp is not always sane: the arm's posture at a
+        grasp differs from pick to pick, and a joint-space line out of an
+        unusual one swings wide (measured offline on today's grasp
+        positions: up to 3.6 rad of joint travel and 33 cm sideways, once
+        through the table). So the direct route is taken only when no joint
+        has more than _CARRY_DIRECT_MAX_JOINT_RAD to its first point (the
+        route's own legs are 1.1 to 1.6 rad), and then only if its collision
+        pre-check passes; otherwise the carry goes home first and follows
+        the ``via`` list — the fallback handed to _execute_blended."""
+        carry = (getattr(self, "_pose_carry", {}) or {}).get(pose_name)
+        if carry is None:
+            return None
+        direct = [v for v in carry if v in self._poses and v != pose_name]
+        via_home = ["home"] + [v for v in (getattr(self, "_pose_via", {}) or {}).get(pose_name, [])
+                               if v in self._poses and v not in ("home", pose_name)]
+        first = self._poses.get(direct[0] if direct else pose_name)
+        if start is None or first is None or len(start) != len(first):
+            return via_home, [], "no joint state to judge the direct route — through home"
+        travel = max(abs(a - b) for a, b in zip(start, first))
+        if travel > self._CARRY_DIRECT_MAX_JOINT_RAD:
+            return via_home, [], (f"a joint would turn {travel:.2f} rad to {(direct[0] if direct else pose_name)!r} "
+                                  f"(limit {self._CARRY_DIRECT_MAX_JOINT_RAD:.1f}) — through home")
+        return direct, via_home, f"straight from the grasp ({travel:.2f} rad at most), home route as fallback"
+
     def _load_poses(self, path: str) -> None:
         if not os.path.exists(path):
             self.get_logger().warn(
@@ -669,6 +710,7 @@ class MoveToNamedPoseServer(Node):
         self._pose_via = {}
         self._pose_direct = set()   # poses that may be reached straight from the grasp (pre-checked, home as fallback)
         self._pose_stop = set()     # poses whose routes stop at every via (stop_at_via: true)
+        self._pose_carry = {}       # pose -> its route when carried straight from a grasp (carry_via)
         self._precheck_cache = {}   # (start joints rounded, path names) -> monotonic time of the last pass
         for label, entry in poses.items():
             if not isinstance(entry, dict):
@@ -686,6 +728,9 @@ class MoveToNamedPoseServer(Node):
                     self._pose_direct.add(str(label))
                 if bool(entry.get("stop_at_via", False)):
                     self._pose_stop.add(str(label))
+                carry = entry.get("carry_via")
+                if isinstance(carry, list):
+                    self._pose_carry[str(label)] = [str(v) for v in carry]
         self.get_logger().info(
             f"Loaded {len(self._poses)} pose(s) from {path} for collision pre-check."
         )
@@ -1092,7 +1137,14 @@ class MoveToNamedPoseServer(Node):
                         f"via poses from observation_poses.yaml: {via_poses} (before {pose_name!r})")
             fallback_vias: list = []
             direct_carry = False
-            if via_poses == ["home"] and (getattr(self, "_pose_via", {}) or {}).get(pose_name):
+            _carry = (self._carry_route(pose_name, self._current_joint_positions())
+                      if via_poses == ["home"] else None)
+            if _carry is not None:
+                # 2026-12-04: the pose owns its route from a grasp (carry_via).
+                via_poses, fallback_vias, _why = _carry
+                direct_carry = True
+                self.get_logger().info(f"carry to {pose_name!r}: {via_poses} — {_why}")
+            elif via_poses == ["home"] and (getattr(self, "_pose_via", {}) or {}).get(pose_name):
                 # The executor's generic detour (lift -> home -> drop). A
                 # pose that declares its own route in the file gets exactly
                 # that route — for vla_drop_right: lift -> home ->

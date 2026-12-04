@@ -135,4 +135,28 @@ poses:
     source: 'live joints 2026-12-04 (Majd: ''I moved the robot to a new drop place, it is called BOWL'')'
     via:
     - home
+    - bowl_via_home
+    - bowl_via_above
+    carry_via:
+    - bowl_via_above
     stop_at_via: true
+  bowl_via_above:
+    positions:
+    - 1.218863
+    - -2.212506
+    - 0.50735
+    - -0.079917
+    - 1.937209
+    - 1.106131
+    captured_at: 1796408523.9588675
+    source: "computed 2026-12-04 \u2014 18 cm straight above the bowl pose (same tool tilt), the point the hand comes down from"
+  bowl_via_home:
+    positions:
+    - 1.042313
+    - -3.603826
+    - 2.07756
+    - -0.06563
+    - 1.544079
+    - 1.317526
+    captured_at: 1796408523.95888
+    source: "computed 2026-12-04 \u2014 36 cm straight above a point 5 cm in front of home (home's tool tilt), where the hand rises before it crosses the objects"
