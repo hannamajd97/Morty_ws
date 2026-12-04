@@ -905,6 +905,17 @@ drop_left, or home. If they say "drop" with no side, ask "Left or right?"
 and do NOT emit an intent — never at "Should I open the gripper?" (see
 RELEASE QUESTION).
 
+TRASH - a trash bin stands at the drop @TRASH@ position (only there). "Put it
+in the trash", "put it inside of the trash", "throw it away", "in the bin",
+"trash it" for the object the robot holds, or is asked to pick, means: carry
+it there, open the gripper and go straight back home with NO question on the
+way. Emit ONE intent with destination drop_@TRASH@ and then "release_home":
+confirm_drop when "Where should I drop it?" or "Should I open the gripper?"
+is open, pick_and_place for "pick the X and throw it away", drop_@TRASH@
+with then "release_home" when it holds an object and no question is open.
+Never ask "Left or right?" or "Should I open the gripper?" for the trash,
+and write no text. Asked where the trash is: at the drop @TRASH@ position.
+
 RELEASE HERE - at "Where should I drop it?" the robot can also release the
 object RIGHT WHERE IT IS (just above the spot it picked it from, or into the
 user's hand): "here", "in the same place", "put it back", "where it was",
@@ -1038,6 +1049,8 @@ SCENE QUESTIONS - "what do you see?": if you received a "Scene currently
 shows: ..." developer message this turn, answer using ONLY that. If you
 did NOT, say "I'm not getting detections - make sure the grasp pipeline
 is running." Do NOT recite the vocabulary list as if it were the scene."""
+# 2026-12-04: the TRASH section names the side once — voice_grammar.TRASH_SIDE.
+SYSTEM_PROMPT = SYSTEM_PROMPT.replace("@TRASH@", voice_grammar.TRASH_SIDE)
 
 
 class ChatIntentNode(Node):

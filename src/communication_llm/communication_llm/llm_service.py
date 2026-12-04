@@ -46,6 +46,8 @@ from typing import Any
 from openai import OpenAI
 from pydantic import BaseModel
 
+from .voice_grammar import TRASH_SIDE   # where the trash bin stands (one owner)
+
 
 # OpenAI's open-weight gpt-oss-* models on Bedrock emit their chain-of-thought
 # inside <reasoning>...</reasoning> at the start of the response. Strip it
@@ -292,7 +294,10 @@ INTENT_TOOL = {
                     "= open it there and then go back home. Any wording or order "
                     "('and', 'then', 'after that', German 'dann'). Empty when "
                     "nothing is said about after. One intent carries the whole "
-                    "plan — never a second intent for the release or the way home."
+                    "plan — never a second intent for the release or the way home. "
+                    # 2026-12-04 (Majd): the trash is never asked about
+                    "The trash ('put it in the trash', 'throw it away', 'in the "
+                    "bin') is ALWAYS 'release_home'."
                 ),
             },
             "destination": {
@@ -317,7 +322,13 @@ INTENT_TOOL = {
                     "'left side' / 'left drop' -> 'drop_left'. 'back home' "
                     "/ 'on the home spot' -> 'home'. If the user did NOT "
                     "specify a side, ask 'left or right?' instead of "
-                    "guessing — do NOT use a 'centre' destination."
+                    "guessing — do NOT use a 'centre' destination.\n"
+                    # 2026-12-04 (Majd): the trash bin stands at one drop side
+                    f"The trash bin stands at drop_{TRASH_SIDE}: 'in the trash' / "
+                    "'throw it away' / 'in the bin' / 'trash it' -> "
+                    f"'drop_{TRASH_SIDE}' together with then='release_home' "
+                    "(carried there, released, straight home — never ask a side "
+                    "or anything else for the trash)."
                 ),
             },
         },

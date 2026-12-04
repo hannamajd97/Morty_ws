@@ -35,6 +35,10 @@ Verdicts ``(kind, action)``:
 <give it to me / open / release …>[, and go back home]" is an answer too —
 the legacy compound actions drop_<side>_release[_home] and go_home_open.
 
+2026-12-04 (Majd): the trash bin stands at the TRASH_SIDE drop pose. A whole
+"put it in the trash" at the destination or release question is the same
+compound, drop_<TRASH_SIDE>_release_home (see DEST_TRASH).
+
 2026-09-25 (Majd's B1): ``match_pick`` — a WHOLE plain pick of a known
 object ("Grasp for me the vitamin tube.", "Give me the small bottle.") for
 chat_node's instant pick (only when no question is open and nothing is
@@ -183,6 +187,29 @@ DEST_HERE = _whole(
     r"(?:" + AFF + r" )?(?:(?:" + _HERE_VERB + r"(?: down)? )?" + _HERE
     # "put it back (down)" — "back" only after a verb: alone it may mean home
     + r"|" + _HERE_VERB + r" back(?: down)?(?: " + _HERE + r")?)")
+# 2026-12-04 (Majd: "I put the trash on the left side, on the exact same place
+# as the left side. When I say put it inside of the trash he moves there
+# quickly and puts it inside without asking, and goes back home directly."):
+# the trash bin stands at ONE drop side, so a whole "put it in the trash"
+# sentence is that side + release + home in one order — the compound
+# drop_<side>_release_home, which the router already runs with no further
+# question (the GUI's Left / Right button sends the same). The bin moved?
+# Change TRASH_SIDE; the model's prompt reads it too (llm_service).
+TRASH_SIDE = "left"
+_TRASH_NOUN = (r"(?:trash(?: ?(?:can|bin))?|rubbish(?: bin)?|garbage(?: (?:can|bin))?"
+               r"|waste ?(?:bin|basket)|(?:dust)?bin|mülleimer|müll|papierkorb)")
+_TRASH = r"(?:(?:the|a|that|this|my|your) )?" + _TRASH_NOUN
+_TRASH_IT = r"(?:it|this|that|this one|that one|the object)"
+_TRASH_VERB = (r"(?:(?:put|throw|toss|drop|place|dump|chuck|leave|release|take|bring|move|carry)"
+               r"(?: " + _TRASH_IT + r")?(?: away)? )")
+DEST_TRASH = _whole(
+    r"(?:" + AFF + r" )?" + _LEAD + r"(?:"
+    + _TRASH_VERB + r"?(?:(?:in|into|inside|of|to|on|onto|at|over) ){0,3}" + _TRASH
+    + r"|(?:throw|toss|chuck) " + _TRASH_IT + r" (?:away|out)"
+    + r"|(?:trash|bin) " + _TRASH_IT
+    # "… and go back home" adds nothing: the trash order ends at home anyway
+    + r")(?: " + _CONN + r"(?:go |come )?(?:back )?(?:to )?(?:the )?home(?: position)?)?")
+_TRASH_WORD = re.compile(_word(_TRASH_NOUN))
 # 2026-09-25 (Majd's I1): a whole NO to "Where should I drop it?" — the
 # executor keeps waiting for a destination, so nothing is sent; the LLM
 # used to answer "Don't drop it." with "Sorry, I'll pick it up instead."
@@ -352,6 +379,10 @@ def _release_consent(t: str) -> bool:
     home word and no other action verb."""
     if len(t.split()) > _CONSENT_MAX_WORDS:
         return False
+    if _TRASH_WORD.search(t):
+        # 2026-12-04: "release it into the trash" names a place — it must
+        # never open where the arm stands (DEST_TRASH or the model reads it).
+        return False
     m = _CONSENT_PHRASE.search(t)
     if not m:
         return False
@@ -373,9 +404,14 @@ def says_release(text: str) -> bool:
     (_CONSENT_PHRASE), a yes (AFF), "drop it" / "put it down", or the German
     forms. chat_node keeps the model from turning a sentence WITHOUT any of
     these into an open-then-home at the release question: it becomes the
-    plain carry home, where the question is asked again."""
+    plain carry home, where the question is asked again.
+
+    2026-12-04: naming the trash asks for a release too ("put it in the
+    trash" is carry there, open, home) — without this the guard took the
+    release out of the model's trash order at the release question."""
     t = normalise(text)
-    return bool(t) and bool(_CONSENT_PHRASE.search(t) or _RELEASE_WORD.search(t))
+    return bool(t) and bool(_CONSENT_PHRASE.search(t) or _RELEASE_WORD.search(t)
+                            or _TRASH_WORD.search(t))
 
 
 # 2026-09-28 (Majd, live: "Give me that object." at home with an empty
@@ -482,6 +518,12 @@ def classify(text: str, question: str = "", fresh: bool = False,
     if RESET.match(t):
         return ("reset", "reset")
     if question and fresh:
+        if ext_dest and question in ("release", "destination") and DEST_TRASH.match(t):
+            # 2026-12-04 (Majd): "Put it in the trash." — carried to the
+            # trash side, released and straight home, nothing asked. Before
+            # the consent tests below: "release it into the trash" must not
+            # open where the arm stands.
+            return ("answer", f"drop_{TRASH_SIDE}_release_home")
         if question == "release":
             if YES.match(t) or OPEN.match(t):
                 return ("answer", "open_gripper")
