@@ -55,7 +55,7 @@ from rclpy.wait_for_message import wait_for_message
 from rclpy.node import Node
 
 from moveit_msgs.msg import RobotState
-from moveit_msgs.srv import GetStateValidity
+from moveit_msgs.srv import GetPositionFK, GetStateValidity
 from sensor_msgs.msg import JointState
 from std_msgs.msg import String
 
@@ -368,6 +368,16 @@ class MoveToNamedPoseServer(Node):
         # Collision pre-check params
         self.declare_parameter("collision_check", True)
         self.declare_parameter("collision_waypoints", 10)
+        # 2026-12-04: the geometry test of a carry straight from the grasp
+        # (_carry_route). "Up" is the table's vertical in base_link — the
+        # executor's lift direction (its lift_table_yaw_deg 45: the robot
+        # base stands sideways, base z is horizontal).
+        self.declare_parameter("fk_service_name", "/compute_fk")
+        self.declare_parameter("carry_tip_link", "gripper_tcp")
+        self.declare_parameter("carry_base_frame", "base_link")
+        self.declare_parameter("carry_up_vector", [-0.7071, 0.7071, 0.0])
+        self.declare_parameter("carry_max_drop_m", 0.02)
+        self.declare_parameter("carry_max_side_m", 0.15)
         self.declare_parameter(
             "validity_service_name", "/check_state_validity"
         )
@@ -546,6 +556,10 @@ class MoveToNamedPoseServer(Node):
             callback_group=self._cb,
         )
 
+        # FK for the carry's geometry test (same planner node as the validity check).
+        self._fk_client = self.create_client(
+            GetPositionFK, str(self.get_parameter("fk_service_name").value), callback_group=self._cb)
+
         self._server = ActionServer(
             self,
             MoveToNamedPose,
@@ -639,9 +653,74 @@ class MoveToNamedPoseServer(Node):
                 out.pop(0)
         return out
 
-    # A carry is taken straight to the drop only from a posture near the
-    # route's own: no joint may have further to go than this (rad).
-    _CARRY_DIRECT_MAX_JOINT_RAD = 1.7
+    # Backstop for a carry straight from the grasp: beyond this no geometry
+    # test is asked — a joint turning that far with an object in the hand is
+    # a different posture, not a carry (rad). Also the whole rule when the
+    # planner's FK does not answer, at the first limit of 2026-12-04 (1.7).
+    _CARRY_DIRECT_MAX_JOINT_RAD = 2.6
+    _CARRY_DIRECT_MAX_JOINT_RAD_NO_FK = 1.7
+
+    def _tcp_path(self, joint_states) -> Optional[list]:
+        """The hand's position ([x, y, z] in carry_base_frame) for each joint
+        state, from the planner's FK; None when it does not answer. All
+        requests go out at once, as the validity pre-check does."""
+        if not self._fk_client.service_is_ready():
+            if not self._fk_client.wait_for_service(timeout_sec=0.3):
+                return None
+        tip = str(self.get_parameter("carry_tip_link").value)
+        frame = str(self.get_parameter("carry_base_frame").value)
+        futures = []
+        for q in joint_states:
+            req = GetPositionFK.Request()
+            req.header.frame_id = frame
+            req.fk_link_names = [tip]
+            rs = RobotState()
+            rs.joint_state.name = list(self._joint_names)
+            rs.joint_state.position = [float(v) for v in q]
+            req.robot_state = rs
+            futures.append(self._fk_client.call_async(req))
+        deadline = time.monotonic() + self._validity_call_timeout_s + 0.1 * len(futures)
+        while any(not f.done() for f in futures) and time.monotonic() < deadline:
+            time.sleep(0.005)
+        out = []
+        for f in futures:
+            try:
+                resp = f.result() if f.done() else None
+                if resp is None or resp.error_code.val != 1 or not resp.pose_stamped:
+                    return None
+                p = resp.pose_stamped[0].pose.position
+                out.append([float(p.x), float(p.y), float(p.z)])
+            except Exception:
+                return None
+        return out
+
+    def _carry_geometry(self, start, first) -> Optional[Tuple[float, float]]:
+        """(how far the hand goes DOWN below where it starts, how far it
+        leaves the straight line seen from above) in metres, along the joint
+        line start -> first — the first leg of a route that stops on its
+        vias, exactly as it is driven. None when FK does not answer."""
+        n = 8
+        states = [[a + (b - a) * i / n for a, b in zip(start, first)] for i in range(n + 1)]
+        pts = self._tcp_path(states)
+        if not pts:
+            return None
+        try:
+            up = [float(v) for v in self.get_parameter("carry_up_vector").value]
+        except Exception:
+            up = [-0.7071, 0.7071, 0.0]
+        norm = math.sqrt(sum(v * v for v in up)) or 1.0
+        up = [v / norm for v in up]
+        heights = [sum(a * b for a, b in zip(p, up)) for p in pts]
+        flat = [[a - h * u for a, u in zip(p, up)] for p, h in zip(pts, heights)]
+        a, b = flat[0], flat[-1]
+        ab = [y - x for x, y in zip(a, b)]
+        ab2 = sum(v * v for v in ab)
+        side = 0.0
+        for q in flat:
+            aq = [y - x for x, y in zip(a, q)]
+            t = max(0.0, min(1.0, sum(x * y for x, y in zip(aq, ab)) / ab2)) if ab2 > 1e-9 else 0.0
+            side = max(side, math.sqrt(sum((x - t * y) ** 2 for x, y in zip(aq, ab))))
+        return heights[0] - min(heights), side
 
     def _carry_route(self, pose_name: str, start):
         """(vias, fallback vias, why) for the executor's carry of a held
@@ -658,27 +737,47 @@ class MoveToNamedPoseServer(Node):
 
         Straight from the grasp is not always sane: the arm's posture at a
         grasp differs from pick to pick, and a joint-space line out of an
-        unusual one swings wide (measured offline on today's grasp
-        positions: up to 3.6 rad of joint travel and 33 cm sideways, once
-        through the table). So the direct route is taken only when no joint
-        has more than _CARRY_DIRECT_MAX_JOINT_RAD to its first point (the
-        route's own legs are 1.1 to 1.6 rad), and then only if its collision
-        pre-check passes; otherwise the carry goes home first and follows
-        the ``via`` list — the fallback handed to _execute_blended."""
+        unusual one swings wide (measured offline on that day's grasp
+        positions: up to 33 cm sideways, once through the table). The first
+        guard was the joint travel alone (1.7 rad), and the same evening it
+        sent a carry through home for 1.85 rad ("it is still going home,
+        then the bowl — that is wrong"). What matters is where the hand
+        goes, so the line itself is judged now (_carry_geometry): the hand
+        may not go lower than where it starts (carry_max_drop_m) nor leave
+        the straight line seen from above (carry_max_side_m). Then the
+        collision pre-check runs as for every route; a refusal by either
+        takes the carry home first and along the ``via`` list — the fallback
+        handed to _execute_blended."""
         carry = (getattr(self, "_pose_carry", {}) or {}).get(pose_name)
         if carry is None:
             return None
         direct = [v for v in carry if v in self._poses and v != pose_name]
         via_home = ["home"] + [v for v in (getattr(self, "_pose_via", {}) or {}).get(pose_name, [])
                                if v in self._poses and v not in ("home", pose_name)]
-        first = self._poses.get(direct[0] if direct else pose_name)
+        first_name = direct[0] if direct else pose_name
+        first = self._poses.get(first_name)
         if start is None or first is None or len(start) != len(first):
             return via_home, [], "no joint state to judge the direct route — through home"
         travel = max(abs(a - b) for a, b in zip(start, first))
+        at = "start joints deg [" + ", ".join(f"{math.degrees(v):.0f}" for v in start) + "]"
         if travel > self._CARRY_DIRECT_MAX_JOINT_RAD:
-            return via_home, [], (f"a joint would turn {travel:.2f} rad to {(direct[0] if direct else pose_name)!r} "
-                                  f"(limit {self._CARRY_DIRECT_MAX_JOINT_RAD:.1f}) — through home")
-        return direct, via_home, f"straight from the grasp ({travel:.2f} rad at most), home route as fallback"
+            return via_home, [], (f"a joint would turn {travel:.2f} rad to {first_name!r} "
+                                  f"(limit {self._CARRY_DIRECT_MAX_JOINT_RAD:.1f}) — through home; {at}")
+        geo = self._carry_geometry(start, first)
+        if geo is None:
+            if travel > self._CARRY_DIRECT_MAX_JOINT_RAD_NO_FK:
+                return via_home, [], (f"the planner's FK did not answer and a joint would turn {travel:.2f} rad "
+                                      f"(limit {self._CARRY_DIRECT_MAX_JOINT_RAD_NO_FK:.1f} without it) — through home; {at}")
+            return direct, via_home, f"straight from the grasp ({travel:.2f} rad at most, path not judged: no FK), home route as fallback"
+        drop, side = geo
+        max_drop = float(self.get_parameter("carry_max_drop_m").value)
+        max_side = float(self.get_parameter("carry_max_side_m").value)
+        if drop > max_drop or side > max_side:
+            return via_home, [], (f"on the line to {first_name!r} the hand would go {drop * 100:.0f} cm down and "
+                                  f"{side * 100:.0f} cm off the straight line (limits {max_drop * 100:.0f} / "
+                                  f"{max_side * 100:.0f} cm) — through home; {at}")
+        return direct, via_home, (f"straight from the grasp (hand {drop * 100:.0f} cm down at most, {side * 100:.0f} cm "
+                                  f"off the line, joints {travel:.2f} rad at most), home route as fallback")
 
     def _load_poses(self, path: str) -> None:
         if not os.path.exists(path):
