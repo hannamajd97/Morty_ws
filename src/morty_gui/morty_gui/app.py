@@ -747,10 +747,12 @@ class OperatorWindow(QtWidgets.QMainWindow):
         # same token also becomes the default side for a voice pick.
         drop_row = QtWidgets.QHBoxLayout()
         drop_row.addWidget(QtWidgets.QLabel("Drop side:"))
-        for label, token in (("Left", "drop_left_side"), ("Right", "drop_right_side")):
+        # 2026-12-04 (Majd): "Bowl", the third drop place — the executor's
+        # resume word "bowl" (its drop_bowl_target, the saved pose "bowl").
+        for label, token in (("Left", "drop_left_side"), ("Right", "drop_right_side"), ("Bowl", "bowl")):
             b = QtWidgets.QPushButton(label)
-            b.setToolTip(f"Drop the held object at the {label.lower()} side, once. "
-                         "Acts while the robot holds an object and waits.")
+            b.setToolTip(f"Drop the held object {'into the bowl' if token == 'bowl' else f'at the {label.lower()} side'}, "
+                         "once. Acts while the robot holds an object and waits.")
             b.clicked.connect(lambda _=False, tok=token, lab=label: self._on_drop_side(tok, lab))
             drop_row.addWidget(b)
         # 2026-10-02 (Majd): the "Release" button (voice picks: open at the

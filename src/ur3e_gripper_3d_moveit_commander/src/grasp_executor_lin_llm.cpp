@@ -340,6 +340,13 @@ public:
     // drop_*_side, or the VLA poses vla_drop_right / vla_drop_left).
     drop_right_target_ = get_or_declare_param<std::string>(node_, "drop_right_target", "drop_right_side");
     drop_left_target_ = get_or_declare_param<std::string>(node_, "drop_left_target", "drop_left_side");
+    // 2026-12-04 (Majd: "a new drop place, it is called BOWL — I take any kind
+    // of object and drop it inside of it"): a third drop place next to left
+    // and right, the named pose the word "bowl" means. It answers the same
+    // three questions the sides answer: the destination ("bowl",
+    // "bowl+release[_home]"), the release question (carried there, opened)
+    // and the home question (go there and stay).
+    drop_bowl_target_ = get_or_declare_param<std::string>(node_, "drop_bowl_target", "bowl");
     reset_target_name_ = get_or_declare_param<std::string>(node_, "reset_target_name", "home");
     // Fast-replay short-circuit: when enabled, named-target moves
     // (reset_target, drop_target) bypass MoveIt PTP and are sent straight
@@ -2077,6 +2084,8 @@ public:
       } else if (dest_lc == "drop_left" || dest_lc == "left" ||
                  dest_lc == "drop left" || dest_lc == "drop_left_side") {
         drop_target_name_ = drop_left_target_;
+      } else if (dest_lc == "bowl" || dest_lc == "drop_bowl") {
+        drop_target_name_ = bowl_drop_target();   // 2026-12-04: the third drop place
       } else if (dest_lc == "home") {
         drop_target_name_ = "home";
       } else if (dest_lc == "here" || dest_lc == "in_place") {
@@ -2441,6 +2450,9 @@ public:
             } else if (inc_lc.find("right") != std::string::npos) {
               inc_lc = "carry_release:" + drop_right_target_;
             }
+          } else if (inc_lc.rfind("bowl", 0) == 0 &&
+                     inc_lc.find("+release") != std::string::npos) {
+            inc_lc = "carry_release:" + bowl_drop_target();   // 2026-12-04
           }
           // ATOMIC carry+release (v2): "carry_release:<named_target>"
           // moves the held object there (via home) and opens on arrival
@@ -2453,6 +2465,7 @@ public:
             const bool known = (tgt == reset_target_name_ ||
                                 tgt == drop_left_target_ ||
                                 tgt == drop_right_target_ ||
+                                tgt == bowl_drop_target() ||
                                 tgt == "drop_left_side" ||
                                 tgt == "drop_right_side");
             if (!known) {
@@ -2593,6 +2606,8 @@ public:
             } else if (t == "right" ||
                        (droppy && t.find("right") != std::string::npos)) {
               redirect_target = configured_drop_target(false);
+            } else if (t == "bowl" || t == "drop_bowl") {
+              redirect_target = bowl_drop_target();   // 2026-12-04
             }
           }
           if (!redirect_target.empty()) {
@@ -2986,6 +3001,8 @@ public:
           side_target = configured_drop_target(true);
         } else if (hc == "right" || hc.rfind("drop_right", 0) == 0 || (!right_lc.empty() && hc == right_lc)) {
           side_target = configured_drop_target(false);
+        } else if (hc == "bowl" || hc == "drop_bowl") {
+          side_target = bowl_drop_target();   // 2026-12-04
         }
       }
       const bool side_here = !side_target.empty() && side_target == drop_target_name_;
@@ -3668,7 +3685,8 @@ private:
     // 2026-09-25: the configured drop poses, so an idle "go to drop left" in
     // the router goes to the same pose as a pick's destination answer.
     out += ",\"drop_targets\":{\"left\":\"" + json_escape(task_drop_left_) +
-      "\",\"right\":\"" + json_escape(task_drop_right_) + "\"}";
+      "\",\"right\":\"" + json_escape(task_drop_right_) +
+      "\",\"bowl\":\"" + json_escape(bowl_drop_target()) + "\"}";
     out += ",\"last\":{\"cycle_id\":" + std::to_string(task_last_cycle_id_) +
       ",\"outcome\":\"" + json_escape(task_last_outcome_) + "\"" +
       ",\"reason\":\"" + json_escape(task_last_reason_) + "\"" +
@@ -3697,6 +3715,12 @@ private:
     const std::string & t = left ? drop_left_target_ : drop_right_target_;
     if (!t.empty()) { return t; }
     return left ? "drop_left_side" : "drop_right_side";
+  }
+
+  // 2026-12-04: the bowl's named pose ("bowl" when the parameter is empty).
+  std::string bowl_drop_target() const
+  {
+    return drop_bowl_target_.empty() ? std::string("bowl") : drop_bowl_target_;
   }
 
   // 2026-09-25: the router's task_object_label, read live ("" if unset).
@@ -7075,6 +7099,9 @@ public:
       drop_left_target_ =
         node_->get_parameter("drop_left_target").as_string();
     } catch (...) {}
+    try {
+      drop_bowl_target_ = node_->get_parameter("drop_bowl_target").as_string();
+    } catch (...) {}
     // Blend knobs are re-read per pick so the A/B can be flipped live
     // with `ros2 param set` between cycles, without a relaunch.
     try {
@@ -7412,6 +7439,7 @@ public:
   std::string drop_target_name_;
   std::string drop_right_target_;
   std::string drop_left_target_;
+  std::string drop_bowl_target_;   // 2026-12-04: the third drop place (see its parameter)
   std::string reset_target_name_;
   std::string gripper_open_name_;
   std::string gripper_close_name_;

@@ -297,7 +297,8 @@ INTENT_TOOL = {
                     "plan — never a second intent for the release or the way home. "
                     # 2026-12-04 (Majd): the trash is never asked about
                     "The trash ('put it in the trash', 'throw it away', 'in the "
-                    "bin') is ALWAYS 'release_home'."
+                    "bin') and the bowl ('put it in the bowl') are ALWAYS "
+                    "'release_home'."
                 ),
             },
             "destination": {
@@ -309,6 +310,8 @@ INTENT_TOOL = {
                     "home",
                     # 2026-09-29 (Majd): release where the arm is
                     "here",
+                    # 2026-12-04 (Majd): the bowl, a third drop place
+                    "bowl",
                 ],
                 "description": (
                     "'here' ONLY with confirm_drop at 'Where should I drop "
@@ -328,7 +331,11 @@ INTENT_TOOL = {
                     "'throw it away' / 'in the bin' / 'trash it' -> "
                     f"'drop_{TRASH_SIDE}' together with then='release_home' "
                     "(carried there, released, straight home — never ask a side "
-                    "or anything else for the trash)."
+                    "or anything else for the trash).\n"
+                    # 2026-12-04 (Majd): the bowl, a drop place of its own
+                    "A bowl stands at its own drop place: 'in the bowl' / 'put it "
+                    "in the bowl' / 'drop it inside the bowl' -> 'bowl' together "
+                    "with then='release_home' (the same: no question)."
                 ),
             },
         },

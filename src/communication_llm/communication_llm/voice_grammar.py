@@ -37,7 +37,9 @@ the legacy compound actions drop_<side>_release[_home] and go_home_open.
 
 2026-12-04 (Majd): the trash bin stands at the TRASH_SIDE drop pose. A whole
 "put it in the trash" at the destination or release question is the same
-compound, drop_<TRASH_SIDE>_release_home (see DEST_TRASH).
+compound, drop_<TRASH_SIDE>_release_home (see DEST_TRASH); the bowl is a
+third drop place of its own: "put it in the bowl" is drop_bowl_release_home
+(DEST_BOWL).
 
 2026-09-25 (Majd's B1): ``match_pick`` — a WHOLE plain pick of a known
 object ("Grasp for me the vitamin tube.", "Give me the small bottle.") for
@@ -198,18 +200,35 @@ DEST_HERE = _whole(
 TRASH_SIDE = "left"
 _TRASH_NOUN = (r"(?:trash(?: ?(?:can|bin))?|rubbish(?: bin)?|garbage(?: (?:can|bin))?"
                r"|waste ?(?:bin|basket)|(?:dust)?bin|mülleimer|müll|papierkorb)")
-_TRASH = r"(?:(?:the|a|that|this|my|your) )?" + _TRASH_NOUN
-_TRASH_IT = r"(?:it|this|that|this one|that one|the object)"
-_TRASH_VERB = (r"(?:(?:put|throw|toss|drop|place|dump|chuck|leave|release|take|bring|move|carry)"
-               r"(?: " + _TRASH_IT + r")?(?: away)? )")
-DEST_TRASH = _whole(
-    r"(?:" + AFF + r" )?" + _LEAD + r"(?:"
-    + _TRASH_VERB + r"?(?:(?:in|into|inside|of|to|on|onto|at|over) ){0,3}" + _TRASH
-    + r"|(?:throw|toss|chuck) " + _TRASH_IT + r" (?:away|out)"
-    + r"|(?:trash|bin) " + _TRASH_IT
-    # "… and go back home" adds nothing: the trash order ends at home anyway
-    + r")(?: " + _CONN + r"(?:go |come )?(?:back )?(?:to )?(?:the )?home(?: position)?)?")
-_TRASH_WORD = re.compile(_word(_TRASH_NOUN))
+# 2026-12-04, the same day (Majd: "a new drop place, it is called BOWL — a
+# normal bowl that I take any kind of object and drop it inside of it"; asked
+# how: like the trash): the bowl is a THIRD drop place with its own pose, the
+# executor's "bowl". A whole "put it in the bowl" is drop_bowl_release_home.
+_BOWL_NOUN = r"(?:bowl|schüssel|schale)"
+_PLACE_DET = r"(?:(?:the|a|that|this|my|your|der|die|den) )?"
+_PLACE_IT = r"(?:it|this|that|this one|that one|the object)"
+_PLACE_VERB = (r"(?:(?:put|throw|toss|drop|place|dump|chuck|leave|release|take|bring|move|carry)"
+               r"(?: " + _PLACE_IT + r")?(?: away)? )")
+
+
+def _dest_place(noun: str, also: str = "") -> "re.Pattern[str]":
+    """2026-12-04: the WHOLE utterance orders the held object INTO a named
+    drop place — "[yes] [can you] [put|throw|drop … [it]] [in|into|inside of]
+    [the] NOUN [and go back home]", or one of ``also`` (the place's own verbs,
+    e.g. "throw it away"). "… and go back home" adds nothing: such an order
+    ends at home anyway. A pick verb is no part of it ("Pick up the bowl.")."""
+    return _whole(
+        r"(?:" + AFF + r" )?" + _LEAD + r"(?:"
+        + _PLACE_VERB + r"?(?:(?:in|into|inside|of|to|on|onto|at|over) ){0,3}" + _PLACE_DET + noun
+        + also
+        + r")(?: " + _CONN + r"(?:go |come )?(?:back )?(?:to )?(?:the )?home(?: position)?)?")
+
+
+DEST_TRASH = _dest_place(_TRASH_NOUN, r"|(?:throw|toss|chuck) " + _PLACE_IT + r" (?:away|out)"
+                         + r"|(?:trash|bin) " + _PLACE_IT)
+DEST_BOWL = _dest_place(_BOWL_NOUN)
+# A sentence that names one of these places speaks about a release THERE.
+_PLACE_WORD = re.compile(_word(r"(?:" + _TRASH_NOUN + r"|" + _BOWL_NOUN + r")"))
 # 2026-09-25 (Majd's I1): a whole NO to "Where should I drop it?" — the
 # executor keeps waiting for a destination, so nothing is sent; the LLM
 # used to answer "Don't drop it." with "Sorry, I'll pick it up instead."
@@ -379,9 +398,10 @@ def _release_consent(t: str) -> bool:
     home word and no other action verb."""
     if len(t.split()) > _CONSENT_MAX_WORDS:
         return False
-    if _TRASH_WORD.search(t):
-        # 2026-12-04: "release it into the trash" names a place — it must
-        # never open where the arm stands (DEST_TRASH or the model reads it).
+    if _PLACE_WORD.search(t):
+        # 2026-12-04: "release it into the trash / the bowl" names a place —
+        # it must never open where the arm stands (DEST_TRASH / DEST_BOWL or
+        # the model reads it).
         return False
     m = _CONSENT_PHRASE.search(t)
     if not m:
@@ -406,12 +426,12 @@ def says_release(text: str) -> bool:
     these into an open-then-home at the release question: it becomes the
     plain carry home, where the question is asked again.
 
-    2026-12-04: naming the trash asks for a release too ("put it in the
-    trash" is carry there, open, home) — without this the guard took the
-    release out of the model's trash order at the release question."""
+    2026-12-04: naming the trash or the bowl asks for a release too ("put it
+    in the trash" is carry there, open, home) — without this the guard took
+    the release out of the model's order at the release question."""
     t = normalise(text)
     return bool(t) and bool(_CONSENT_PHRASE.search(t) or _RELEASE_WORD.search(t)
-                            or _TRASH_WORD.search(t))
+                            or _PLACE_WORD.search(t))
 
 
 # 2026-09-28 (Majd, live: "Give me that object." at home with an empty
@@ -518,12 +538,15 @@ def classify(text: str, question: str = "", fresh: bool = False,
     if RESET.match(t):
         return ("reset", "reset")
     if question and fresh:
-        if ext_dest and question in ("release", "destination") and DEST_TRASH.match(t):
-            # 2026-12-04 (Majd): "Put it in the trash." — carried to the
-            # trash side, released and straight home, nothing asked. Before
-            # the consent tests below: "release it into the trash" must not
-            # open where the arm stands.
-            return ("answer", f"drop_{TRASH_SIDE}_release_home")
+        if ext_dest and question in ("release", "destination"):
+            # 2026-12-04 (Majd): "Put it in the trash." / "Put it in the
+            # bowl." — carried there, released and straight home, nothing
+            # asked. Before the consent tests below: "release it into the
+            # trash" must not open where the arm stands.
+            if DEST_TRASH.match(t):
+                return ("answer", f"drop_{TRASH_SIDE}_release_home")
+            if DEST_BOWL.match(t):
+                return ("answer", "drop_bowl_release_home")
         if question == "release":
             if YES.match(t) or OPEN.match(t):
                 return ("answer", "open_gripper")

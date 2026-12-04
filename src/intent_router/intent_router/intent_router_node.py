@@ -77,6 +77,9 @@ _DESTINATION_WORDS = {
     "drop_left": "drop_left", "left": "drop_left",
     "drop left": "drop_left", "drop_left_side": "drop_left",
     "home": "home", "go_home": "home",
+    # 2026-12-04 (Majd: "a new drop place, it is called BOWL"): the third
+    # drop place — the executor's resume word "bowl" (its drop_bowl_target).
+    "bowl": "bowl", "drop_bowl": "bowl", "the bowl": "bowl",
 }
 
 # Intents whose ONLY job, while the executor is paused, is to answer that
@@ -91,6 +94,7 @@ RESUME_STYLE_INTENTS = {
     "drop_right", "drop_left",
     "drop_right_release", "drop_left_release",
     "drop_right_release_home", "drop_left_release_home",
+    "drop_bowl_release", "drop_bowl_release_home",
     "go_home", "home",
     # v2 atomic carry+release (2026-08-31): only meaningful at the
     # release pause; a straggler with no pause open must be swallowed
@@ -147,6 +151,10 @@ DROP_INTENTS: dict[str, str] = {
     "drop_left_side": "drop_left_side",
     "go_to_drop_left": "drop_left_side",
     "drop left": "drop_left_side",
+    # the bowl (2026-12-04): its pose carries the same name
+    "bowl": "bowl",
+    "drop_bowl": "bowl",
+    "go_to_bowl": "bowl",
 }
 
 
@@ -1047,6 +1055,11 @@ class IntentRouterNode(Node):
             "drop_left_release": ("drop_left", "+release"),
             "drop_right_release_home": ("drop_right", "+release_home"),
             "drop_left_release_home": ("drop_left", "+release_home"),
+            # 2026-12-04: the executor's word for the third drop place is
+            # "bowl" (a token starting with "drop" is a left / right side to
+            # its release pause).
+            "drop_bowl_release": ("bowl", "+release"),
+            "drop_bowl_release_home": ("bowl", "+release_home"),
         }
         # 2026-09-25: _pick_in_flight() also counts pointing / GUI picks once
         # the task state is known (phase != idle) — those used to turn a
@@ -1536,6 +1549,7 @@ class IntentRouterNode(Node):
                 "drop_left": "drop_left_side",
                 "drop_center": "drop",
                 "home": "home",
+                "bowl": "bowl",          # 2026-12-04: the third drop place
             }
             chosen_drop = drop_map.get(destination) or ""
             # 2026-09-25: the executor's configured drop pose for that side
@@ -2345,6 +2359,8 @@ class IntentRouterNode(Node):
             "drop_left_release": "drop_left+release",
             "drop_right_release_home": "drop_right+release_home",
             "drop_left_release_home": "drop_left+release_home",
+            "drop_bowl_release": "bowl+release",                      # 2026-12-04
+            "drop_bowl_release_home": "bowl+release_home",
         }
         if action in compound:
             return compound[action]
@@ -2449,6 +2465,8 @@ class IntentRouterNode(Node):
             return "drop left"
         if "right" in n:
             return "drop right"
+        if "bowl" in n:
+            return "bowl"                # 2026-12-04: "I'm at the bowl position"
         return default
 
     def _arm_at_side(self, side: str) -> bool:

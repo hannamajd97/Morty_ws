@@ -916,6 +916,13 @@ with then "release_home" when it holds an object and no question is open.
 Never ask "Left or right?" or "Should I open the gripper?" for the trash,
 and write no text. Asked where the trash is: at the drop @TRASH@ position.
 
+BOWL - a bowl stands at a drop place of its own (not left, not right): "put
+it in the bowl", "drop it inside the bowl", "in the bowl" works exactly like
+the trash — ONE intent with destination "bowl" and then "release_home"
+(confirm_drop at an open question, pick_and_place for "pick the X and put it
+in the bowl"), no question on the way, no text. The bowl is a place to drop
+things INTO, never an object to pick.
+
 RELEASE HERE - at "Where should I drop it?" the robot can also release the
 object RIGHT WHERE IT IS (just above the spot it picked it from, or into the
 user's hand): "here", "in the same place", "put it back", "where it was",
@@ -3068,9 +3075,11 @@ class ChatIntentNode(Node):
             return None
         action = str(d.get("action_intent") or "")
         attrs = d.get("object_attributes") if isinstance(d.get("object_attributes"), dict) else {}
-        m = re.fullmatch(r"drop_(left|right)_release(_home)?", action)
+        m = re.fullmatch(r"drop_(left|right|bowl)_release(_home)?", action)
         if m:
-            return {"action_intent": "confirm_drop", "destination": f"drop_{m.group(1)}",
+            # 2026-12-04: the bowl's destination word is "bowl" (INTENT_TOOL)
+            return {"action_intent": "confirm_drop",
+                    "destination": "bowl" if m.group(1) == "bowl" else f"drop_{m.group(1)}",
                     "then": "release_home" if m.group(2) else "release"}
         if action == "go_home_open":
             return {"action_intent": "go_home", "then": "release"}
