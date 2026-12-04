@@ -732,6 +732,7 @@ class OperatorWindow(QtWidgets.QMainWindow):
         move_col.addLayout(move_row)
         grip_row = QtWidgets.QHBoxLayout()
         self.grip_open_btn = QtWidgets.QPushButton("Open grip")
+        self._hold_hint = False       # the button is marked as the way out of "still holding" (_poll)
         self.grip_open_btn.clicked.connect(lambda: self._on_gripper(True))
         grip_row.addWidget(self.grip_open_btn)
         self.grip_close_btn = QtWidgets.QPushButton("Close grip")
@@ -3276,6 +3277,27 @@ class OperatorWindow(QtWidgets.QMainWindow):
                     "QPushButton {background:#1d7a2c; color:white; "
                     "font-weight:bold; font-size:14px;}"
                 )
+        # 2026-12-04 (Majd, seven times in one afternoon: a pick was stopped,
+        # reset or sent home by GO while the robot held its object — or had
+        # closed on nothing: with the grasp sensor check off every close
+        # counts as a hold — and every later click was refused with "still
+        # holding … tell me where to drop it first", which names no button;
+        # Left / Right answer only while the pick is waiting). While the
+        # executor counts an object as held and no pick is running, Open grip
+        # is the one control that ends that state (any open clears the
+        # executor's record), so the button says so. From the executor's task
+        # state, not from a GUI flag: it is true after a GUI restart too.
+        _task = self.bridge.exec_task or {}
+        hint = (self.bridge.executor_waiting_with_object()
+                and str(_task.get("phase") or "") in ("idle", "stopped"))
+        if hint != self._hold_hint:
+            self._hold_hint = hint
+            self.grip_open_btn.setText("Open grip (clears hold)" if hint else "Open grip")
+            self.grip_open_btn.setStyleSheet(
+                f"QPushButton {{background:{ORANGE}; color:black; font-weight:bold;}}" if hint else "")
+            self.grip_open_btn.setToolTip(
+                "The robot still counts the last object as held, so it refuses new picks. "
+                "Opening the gripper releases it here and clears that." if hint else "")
         if "filter" in upd:
             self.exp_win.update_filter(upd["filter"])
         if "utility" in upd:
@@ -3308,7 +3330,15 @@ class OperatorWindow(QtWidgets.QMainWindow):
             # Majd pressed Reset three times (2026-09-11 18:50).
             parts = str(upd["executor_done"]).split("|")
             if parts[0].strip() == "failed" and len(parts) > 2 and parts[2].strip():
-                self.statusBar().showMessage(f"Executor: {parts[2].strip()}")
+                if parts[2].strip().startswith("still holding"):
+                    # 2026-12-04: the spoken reason ("tell me where to drop
+                    # it first") names no button — say which one (see the
+                    # Open grip hint in _poll).
+                    self.statusBar().showMessage(
+                        "Not started: the robot still counts the last object as held. "
+                        "Press Open grip (releases it here), then click the object again.")
+                else:
+                    self.statusBar().showMessage(f"Executor: {parts[2].strip()}")
         if "joints" in upd:
             names, positions = upd["joints"]
             self._last_joints.update(
