@@ -733,6 +733,7 @@ class OperatorWindow(QtWidgets.QMainWindow):
         grip_row = QtWidgets.QHBoxLayout()
         self.grip_open_btn = QtWidgets.QPushButton("Open grip")
         self._hold_hint = False       # the button is marked as the way out of "still holding" (_poll)
+        self._click_after_open = None  # (x, y, deadline): a click waiting for its open to clear the hold
         self.grip_open_btn.clicked.connect(lambda: self._on_gripper(True))
         grip_row.addWidget(self.grip_open_btn)
         self.grip_close_btn = QtWidgets.QPushButton("Close grip")
@@ -885,6 +886,27 @@ class OperatorWindow(QtWidgets.QMainWindow):
             self.statusBar().showMessage(
                 "Software stop is latched — re-arm before selecting a grasp."
             )
+            return
+        # 2026-12-04 (Majd: "when I press on the object then it should work —
+        # it is happening very often"): a pick that was ended by STOP, Reset
+        # or GO home leaves the executor counting its object as held (with
+        # the grasp sensor check off, an empty close too), and it refuses
+        # every new pick until the gripper has opened. A click on the picture
+        # is the operator, looking at the robot, asking for a new pick: the
+        # GUI opens the gripper first — whatever is in it is released where
+        # the arm stands, and the open clears the executor's record — and
+        # sends the click once the task state says "not holding" (_poll).
+        # Only when no pick is running; a pick that waits for a drop side
+        # keeps its object and its question. Spoken and pointed picks are
+        # still refused while holding (2026-09-25).
+        _task = self.bridge.exec_task or {}
+        if (self.bridge.executor_waiting_with_object()
+                and str(_task.get("phase") or "") in ("idle", "stopped")):
+            if self._on_gripper(True):
+                self._click_after_open = (x_px, y_px, time.monotonic() + 3.0)
+                self.statusBar().showMessage(
+                    "The robot still counted the last object as held — opening the gripper "
+                    "here, then picking what you clicked.")
             return
         if self.manual_auto_execute.isChecked():
             self._manual_execution_pending = False
@@ -2062,12 +2084,13 @@ class OperatorWindow(QtWidgets.QMainWindow):
             if self._exec_holding else
             f"Drop {label.upper()}: noted; the robot is not holding anything right now.")
 
-    def _on_gripper(self, open_: bool) -> None:
+    def _on_gripper(self, open_: bool) -> bool:
+        """Send one gripper command; True when it went out."""
         if self._software_stop_latched:
             self.statusBar().showMessage(
                 "Software stop is latched — re-arm before commanding the gripper."
             )
-            return
+            return False
         # Push the (possibly edited) hold durations first, then command.
         pushed = self.bridge.set_gripper_holds(
             self.motion_win.grip_open_spin.value(), self.motion_win.grip_close_spin.value()
@@ -2081,6 +2104,7 @@ class OperatorWindow(QtWidgets.QMainWindow):
             f"Gripper {'OPEN' if open_ else 'CLOSE'} sent."
             if ok else "Gripper action server not available — is the driver running?"
         )
+        return bool(ok)
 
     # ── System bar handlers ──────────────────────────────────────────
     def _on_reset_cycle(self) -> None:
@@ -3290,6 +3314,18 @@ class OperatorWindow(QtWidgets.QMainWindow):
         _task = self.bridge.exec_task or {}
         hint = (self.bridge.executor_waiting_with_object()
                 and str(_task.get("phase") or "") in ("idle", "stopped"))
+        if self._click_after_open is not None:
+            # A click that opened the gripper first (_select_object_at): sent
+            # as soon as the executor's record is clear, dropped if it is not
+            # within three seconds (no driver, gripper adapter gone).
+            _cx, _cy, _deadline = self._click_after_open
+            if not hint:
+                self._click_after_open = None
+                self._select_object_at(_cx, _cy)
+            elif time.monotonic() > _deadline:
+                self._click_after_open = None
+                self.statusBar().showMessage(
+                    "The gripper open did not clear the hold — click not sent. Is the driver running?")
         if hint != self._hold_hint:
             self._hold_hint = hint
             self.grip_open_btn.setText("Open grip (clears hold)" if hint else "Open grip")
