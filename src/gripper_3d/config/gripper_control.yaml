@@ -23,8 +23,12 @@
     # be 0.5 / 1.2 here while the GUI displayed 0.30 / 1.00, so any
     # session without the GUI (or before its startup push landed) opened
     # the gripper on a 0.5 s pulse - nearly DOUBLE what he had asked for.
-    pulse_hold_s_open: 0.20
-    pulse_hold_s_close: 1.00
+    # Majd 2026-12-04: "0.4 s for open as default and closing 1.2 s as
+    # default" — the same numbers as the adapter's declaration and the GUI
+    # spinboxes. open_pos above still describes the 0.20 s opening (~13
+    # deg); the angle of a 0.40 s pulse has not been measured.
+    pulse_hold_s_open: 0.40
+    pulse_hold_s_close: 1.20
     pulse_hold_s_open_max: 1.0
     pulse_hold_s_close_max: 1.5
     open_pin: 16

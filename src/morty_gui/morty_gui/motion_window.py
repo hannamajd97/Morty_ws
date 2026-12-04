@@ -159,13 +159,13 @@ class MotionWindow(QtWidgets.QMainWindow):
         # Adapter defaults/maxima per gripper_command_adapter source:
         # open 0.5 s (max 1.0), close 1.2 s (max 1.5).
         self.grip_open_spin = QtWidgets.QDoubleSpinBox()
-        self.grip_open_spin.setRange(0.1, 1.0); self.grip_open_spin.setSingleStep(0.05); self.grip_open_spin.setValue(0.20)  # 0.20 s open pulse (Majd 2026-09-11 19:20: 0.30/0.50 open too wide; note 0.20 failed to open once at 18:47)
+        self.grip_open_spin.setRange(0.1, 1.0); self.grip_open_spin.setSingleStep(0.05); self.grip_open_spin.setValue(0.40)  # 2026-12-04 (Majd: "0.4 s for open as default and closing 1.2 s as default, always when I open the GUI" — he had set them by hand at every start). Before: 0.20 s open pulse (Majd 2026-09-11 19:20: 0.30/0.50 open too wide; note 0.20 failed to open once at 18:47)
         # dont open very wide crashing with other objects". His measured table puts
         # 0.2-0.3 s at ~13 deg, still wide enough for every object on the table.
         self.grip_open_spin.setToolTip(GRIP_HELP)
         grip_form.addRow("Open hold (s):", self.grip_open_spin)
         self.grip_close_spin = QtWidgets.QDoubleSpinBox()
-        self.grip_close_spin.setRange(0.1, 1.5); self.grip_close_spin.setSingleStep(0.05); self.grip_close_spin.setValue(1.00)  # Majd 2026-08-26: default 1.00
+        self.grip_close_spin.setRange(0.1, 1.5); self.grip_close_spin.setSingleStep(0.05); self.grip_close_spin.setValue(1.20)  # Majd 2026-12-04: default 1.20 (was 1.00 since 2026-08-26)
         self.grip_close_spin.setToolTip(GRIP_HELP)
         grip_form.addRow("Close hold (s):", self.grip_close_spin)
         # Same Apply + read-back verification as the collision group above.
@@ -476,8 +476,8 @@ class MotionWindow(QtWidgets.QMainWindow):
         }
 
     def gripper_defaults(self) -> Dict[str, float]:
-        """The hold times this GUI ships with (0.35 / 1.00, Majd
-        2026-08-26) — captured off the spinboxes at construction.
+        """The hold times this GUI ships with (0.40 / 1.20, Majd
+        2026-12-04) — captured off the spinboxes at construction.
 
         NOTE these are the GUI's defaults, not gripper_command_adapter's
         own declared 0.5 / 1.2: the GUI deliberately overrides the adapter
