@@ -575,6 +575,11 @@ class YoloLiveSelectGrasp(Node):
         self._executor_cycle_done: bool = False
         self._executor_cycle_status: str = ""
         self._awaiting_executor_cycle_done: bool = False
+        # The executor's answer to the cycle being published, when it came
+        # before the wait was armed (see _on_executor_cycle_done). The lock
+        # makes "armed?" and "keep it" one step against _arm_cycle_done_wait.
+        self._early_cycle_done: str = ""
+        self._cycle_done_lock = threading.Lock()
         # Cycle ids are unique ACROSS pipeline restarts (2026-09-30, Majd:
         # "Pick up the small bottle." twice, nothing moved). The counter used
         # to start at 0 in every pipeline process, but the executor and the
@@ -2368,18 +2373,10 @@ class YoloLiveSelectGrasp(Node):
         except Exception:
             return False
 
-    def _on_executor_cycle_done(self, msg: String) -> None:
-        """Receive commander completion notification ('done' or 'failed')."""
-        # Selections queued before this moment belong to the cycle that
-        # just ended — the stale guard uses this stamp (2026-08-26).
-        self._last_cycle_end_t = time.time()
-        if not self._awaiting_executor_cycle_done:
-            # Ignore stale status from previous runs/cycles.
-            return
-        if self._executor_cycle_done:
-            # Ignore duplicate status updates for the same armed wait.
-            return
-        raw = str(msg.data).strip()
+    @staticmethod
+    def _parse_cycle_done(raw: str):
+        """'done' / 'failed', bare or as '<status>|<cycle_id>[|<reason>]'
+        (reason added 2026-08-11) -> (status, cycle id or None)."""
         status = raw
         cycle_id = None
         if "|" in raw:
@@ -2389,11 +2386,56 @@ class YoloLiveSelectGrasp(Node):
             if left in ("done", "failed"):
                 status = left
                 try:
-                    # Payload may be "<cycle_id>" or "<cycle_id>|<reason>"
-                    # (failure reason added 2026-08-11).
                     cycle_id = int(right.split("|", 1)[0].strip())
                 except ValueError:
                     cycle_id = None
+        return status, cycle_id
+
+    def _on_executor_cycle_done(self, msg: String) -> None:
+        """Receive commander completion notification ('done' or 'failed').
+
+        The wait is armed only after the grasp has been published, so that a
+        completion left over from an earlier cycle is not taken for this one.
+        The executor can answer sooner than that: a pick it refuses because
+        it still holds the previous object is answered within milliseconds of
+        the candidates, while _publish_selected is still publishing. That
+        answer was dropped here and the loop then waited for it without a
+        timeout until Reset pick (2026-12-04 18:25: Majd opened the gripper,
+        the hold was cleared, and nothing moved for six minutes). An answer
+        that names the cycle being published is therefore kept and handed
+        over when the wait is armed (_arm_cycle_done_wait); anything else
+        that arrives unarmed is stale and dropped as before."""
+        # Selections queued before this moment belong to the cycle that
+        # just ended — the stale guard uses this stamp (2026-08-26).
+        self._last_cycle_end_t = time.time()
+        raw = str(msg.data).strip()
+        with self._cycle_done_lock:
+            if not self._awaiting_executor_cycle_done:
+                if self._parse_cycle_done(raw)[1] == self._waiting_cycle_id:
+                    self._early_cycle_done = raw
+                return
+        self._take_cycle_done(raw)
+
+    def _arm_cycle_done_wait(self) -> None:
+        """Start listening for this cycle's completion and take the answer
+        that came while the grasp was still being published, if any."""
+        with self._cycle_done_lock:
+            self._executor_cycle_done = False
+            self._executor_cycle_status = ""
+            self._awaiting_executor_cycle_done = True
+            early, self._early_cycle_done = self._early_cycle_done, ""
+        if early:
+            self.get_logger().info(
+                "The executor answered this cycle before the wait began — taking that answer."
+            )
+            self._take_cycle_done(early)
+
+    def _take_cycle_done(self, raw: str) -> None:
+        """Validate one completion against the armed wait and record it."""
+        if self._executor_cycle_done:
+            # Ignore duplicate status updates for the same armed wait.
+            return
+        status, cycle_id = self._parse_cycle_done(raw)
         if status not in ("done", "failed"):
             self.get_logger().warn(f"Ignoring malformed executor cycle status: '{raw}'")
             return
@@ -2765,6 +2807,7 @@ class YoloLiveSelectGrasp(Node):
                             )
                         self._cycle_id_counter += 1
                         self._waiting_cycle_id = int(self._cycle_id_counter)
+                        self._early_cycle_done = ""   # an answer kept for the previous cycle
                         # Kill the keep-alive republish of the PREVIOUS
                         # cycle's grasps BEFORE announcing the new cycle_id.
                         # The 5 Hz republish timer restamps old candidates
@@ -2802,9 +2845,7 @@ class YoloLiveSelectGrasp(Node):
                             and bool(self.get_parameter("wait_for_executor_cycle_done").value)
                         ):
                             # Arm waiting only after current cycle's grasp command has been published.
-                            self._executor_cycle_done = False
-                            self._executor_cycle_status = ""
-                            self._awaiting_executor_cycle_done = True
+                            self._arm_cycle_done_wait()
                             timeout_s = float(self.get_parameter("executor_cycle_done_timeout_s").value)
                             t0 = time.time()
                             self.get_logger().info(
