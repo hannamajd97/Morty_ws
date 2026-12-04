@@ -755,14 +755,25 @@ public:
         // by hand or a gripper opened on the pendant left it standing. The
         // pin is HIGH whenever the fingers stall — on an object or on each
         // other — so HIGH proves nothing, but LOW means they are NOT closed
-        // on anything. With the sensor check on, LOW for a full second
-        // between picks clears the record (clear_stale_hold).
+        // on anything. LOW for a full second while no pick runs clears the
+        // record (clear_stale_hold).
+        // 2026-12-04 (Majd, with the sensor check off, the GUI default: "the
+        // robot thinks he is holding something but he doesn't" after every
+        // grasp that closed on nothing — and every pick after it was
+        // refused): this rule no longer waits for check_grasp_sensor. That
+        // switch is about trusting HIGH at the grasp; this rule only reads
+        // LOW. Recorded trials of 09-30 / 10-01 (io_states in 36 bags): after
+        // a grasp close the pin was HIGH 100 % of the time in 15 of 15 holds,
+        // so LOW for a second does not happen while an object is held. After
+        // an empty close (the one at home) it was HIGH 0 to 94 % of the time
+        // (median 70 %): this rule ends many false holds, not all of them —
+        // the GUI's click and Open grip end the rest.
         if (grasp) {
           grasp_low_valid_ = false;
         } else if (!grasp_low_valid_) {
           grasp_low_valid_ = true;
           grasp_low_since_ = std::chrono::steady_clock::now();
-        } else if (held_object_.load() && check_grasp_sensor_ &&
+        } else if (held_object_.load() &&
                    std::chrono::steady_clock::now() - grasp_low_since_ > std::chrono::seconds(1)) {
           clear_stale_hold();
         }
@@ -3458,7 +3469,9 @@ public:
   void clear_stale_hold()
   {
     std::lock_guard<std::mutex> lk(task_mutex_);
-    if (task_phase_ != "idle" || !held_object_.load()) { return; }
+    // 2026-12-04: also after a STOP ("stopped": frozen, no pick running) —
+    // Majd stops a pick whose grasp closed on nothing, and the record stood.
+    if ((task_phase_ != "idle" && task_phase_ != "stopped") || !held_object_.load()) { return; }
     held_object_.store(false);
     RCLCPP_WARN(node_->get_logger(),
       "Grasp pin LOW for 1 s while the record said holding '%s' — the object is gone "
