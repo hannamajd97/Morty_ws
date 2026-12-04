@@ -125,14 +125,14 @@ poses:
       \ (shoulder raised)"
   bowl:
     positions:
-    - 2.294012
-    - -2.324614
-    - 0.658523
-    - -0.326696
-    - 1.566558
-    - 0.071738
-    captured_at: 1796407431.7054245
-    source: 'live joints 2026-12-04 (Majd: ''I moved the robot to a new drop place, it is called BOWL'')'
+    - 2.367679
+    - -2.226719
+    - -0.031966
+    - 0.518203
+    - 1.510713
+    - -0.04533
+    captured_at: 1796410031.0081964
+    source: 'live joints 2026-12-04 (Majd: ''I moved the robot to a new drop place, it is called BOWL''; set lower the same evening: ''it is a bit too up, the new position is the one the robot is on now'')'
     via:
     - home
     - bowl_via_home
@@ -142,14 +142,14 @@ poses:
     stop_at_via: true
   bowl_via_above:
     positions:
-    - 1.218863
-    - -2.212506
-    - 0.50735
-    - -0.079917
-    - 1.937209
-    - 1.106131
-    captured_at: 1796408523.9588675
-    source: "computed 2026-12-04 \u2014 18 cm straight above the bowl pose (same tool tilt), the point the hand comes down from"
+    - 1.230885
+    - -2.441548
+    - 0.94523
+    - -0.293243
+    - 1.934626
+    - 1.093562
+    captured_at: 1796410031.0088065
+    source: "computed 2026-12-04 \u2014 23 cm straight above the bowl pose (the lower one), the point the hand comes down from"
   bowl_via_home:
     positions:
     - 1.042313

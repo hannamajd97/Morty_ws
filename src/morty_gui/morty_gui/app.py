@@ -3353,8 +3353,14 @@ class OperatorWindow(QtWidgets.QMainWindow):
                 self.statusBar().showMessage("Holding the object above the table — press Left or Right to drop it.")
             elif st.startswith("resumed:"):
                 self._exec_holding = False
-                side = st.split(":", 1)[1].replace("drop_", "").replace("_side", "")
-                self.statusBar().showMessage(f"Going home, then dropping {side}.")
+                # 2026-12-04: "Going home, then dropping bowl." was shown while
+                # the arm went straight from the grasp to the bowl — the route
+                # is the pose server's (through home, or straight when the pose
+                # has a carry route), so the line names only where it goes.
+                where = st.split(":", 1)[1].lower()
+                name = ("the bowl" if "bowl" in where else "drop left" if "left" in where
+                        else "drop right" if "right" in where else where.replace("_", " "))
+                self.statusBar().showMessage(f"Carrying the object to {name}.")
             elif st in ("no_grasp", "awaiting_release", "reset_home", "stopped_holding"):
                 self._exec_holding = False
         if upd.get("executor_done"):
